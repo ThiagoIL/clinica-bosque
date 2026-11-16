@@ -7,7 +7,7 @@ import { getFinanceOptions, kindFromSlug } from "@/lib/finance";
 import { entryDisplayStatus } from "@/lib/status";
 import { optionsOf, paymentMethodLabels } from "@/lib/labels";
 import {
-  ActionForm, ConfirmSubmit, FormActions, FormGrid, SelectField, SubmitButton, TextField, TextareaField,
+  ActionForm, AsyncSearchSelectField, ConfirmSubmit, FormActions, FormGrid, SelectField, SubmitButton, TextField, TextareaField,
 } from "@/components/ui/form-kit";
 import { Badge, Card, PageHeader } from "@/components/ui/primitives";
 import { cancelEntry, reopenEntry, settleEntry, updateEntry } from "../../actions";
@@ -29,11 +29,12 @@ export default async function EntryPage({ params }: { params: Promise<{ kind: st
   if (!entry || entry.kind !== kind) notFound();
   const income = kind === "INCOME";
 
-  const [options, parties] = await Promise.all([
+  const [options, parties, patient] = await Promise.all([
     getFinanceOptions(kind),
     income
-      ? db.patient.findMany({ orderBy: { name: "asc" }, select: { id: true, name: true } })
+      ? Promise.resolve([] as { id: string; name: string }[]) // pacientes são milhares: o campo busca ao digitar
       : db.professional.findMany({ orderBy: { name: "asc" }, select: { id: true, name: true } }),
+    income && entry.patientId ? db.patient.findUnique({ where: { id: entry.patientId }, select: { id: true, name: true } }) : null,
   ]);
   const st = entryDisplayStatus(entry);
   const pending = entry.status === "PENDING";
@@ -57,9 +58,9 @@ export default async function EntryPage({ params }: { params: Promise<{ kind: st
                 <TextField name="dueDate" label="Vencimento" type="date" required defaultValue={dateOnlyToString(entry.dueDate)} />
                 <SelectField name="categoryId" label="Categoria" options={options.categories} defaultValue={entry.categoryId} />
                 {income ? (
-                  <SelectField
-                    name="patientId" label="Paciente" defaultValue={entry.patientId}
-                    options={parties.map((p) => ({ value: p.id, label: p.name }))}
+                  <AsyncSearchSelectField
+                    name="patientId" label="Paciente" endpoint="/api/busca/pacientes" extraParams={{ inactive: "1" }}
+                    initial={patient ? { value: patient.id, label: patient.name } : null}
                   />
                 ) : (
                   <SelectField
@@ -80,7 +81,7 @@ export default async function EntryPage({ params }: { params: Promise<{ kind: st
               <Info label="Categoria" value={options.categories.find((c) => c.value === entry.categoryId)?.label ?? "—"} />
               <Info
                 label={income ? "Paciente" : "Favorecido (profissional ou fornecedor)"}
-                value={parties.find((p) => p.id === (income ? entry.patientId : entry.professionalId))?.name ?? "—"}
+                value={(income ? patient?.name : parties.find((p) => p.id === entry.professionalId)?.name) ?? "—"}
               />
               <Info label="Observações" value={entry.notes ?? "—"} />
             </dl>

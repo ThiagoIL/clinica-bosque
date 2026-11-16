@@ -4,7 +4,7 @@ import { getFinanceOptions, kindFromSlug } from "@/lib/finance";
 import { optionsOf, paymentMethodLabels } from "@/lib/labels";
 import { todayString } from "@/lib/dates";
 import {
-  ActionForm, CheckboxField, FormActions, FormGrid, SelectField, SubmitButton, TextField, TextareaField,
+  ActionForm, AsyncSearchSelectField, CheckboxField, FormActions, FormGrid, SelectField, SubmitButton, TextField, TextareaField,
 } from "@/components/ui/form-kit";
 import { Card, LinkButton, PageHeader } from "@/components/ui/primitives";
 import { createEntry } from "../../actions";
@@ -20,7 +20,7 @@ export default async function NewEntryPage({ params }: { params: Promise<{ kind:
   const [options, parties] = await Promise.all([
     getFinanceOptions(kind),
     income
-      ? db.patient.findMany({ where: { active: true }, orderBy: { name: "asc" }, select: { id: true, name: true } })
+      ? Promise.resolve([] as { id: string; name: string }[]) // pacientes são milhares: o campo busca ao digitar
       : db.professional.findMany({ where: { active: true }, orderBy: { name: "asc" }, select: { id: true, name: true } }),
   ]);
 
@@ -43,10 +43,7 @@ export default async function NewEntryPage({ params }: { params: Promise<{ kind:
             />
             <SelectField name="categoryId" label="Categoria" options={options.categories} />
             {income ? (
-              <SelectField
-                name="patientId" label="Paciente"
-                options={parties.map((p) => ({ value: p.id, label: p.name }))}
-              />
+              <AsyncSearchSelectField name="patientId" label="Paciente" endpoint="/api/busca/pacientes" />
             ) : (
               <SelectField
                 name="professionalId" label="Favorecido (profissional ou fornecedor)"

@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Plus } from "lucide-react";
+import { AsyncSearchSelect } from "@/components/async-search-select";
 import type { Prisma } from "@/generated/prisma/client";
 import { db } from "@/lib/db";
 import { dateOnly, formatDate, isDateString, todayString } from "@/lib/dates";
@@ -59,7 +60,7 @@ export default async function EntriesPage({
   // quando há filtro de período e de status vencido, o gte/lte do período precisa conviver com lt
   const where: Prisma.FinancialEntryWhereInput = { AND: [base, statusWhere] };
 
-  const [entries, total, byStatus, overdueSum, parties] = await Promise.all([
+  const [entries, total, byStatus, overdueSum, parties, partyFilter] = await Promise.all([
     db.financialEntry.findMany({
       where,
       orderBy: [{ dueDate: "asc" }, { createdAt: "asc" }],
@@ -70,9 +71,11 @@ export default async function EntriesPage({
     db.financialEntry.count({ where }),
     db.financialEntry.groupBy({ by: ["status"], where: base, _sum: { amountCents: true, paidAmountCents: true } }),
     db.financialEntry.aggregate({ where: { AND: [base, { status: "PENDING", dueDate: { lt: today } }] }, _sum: { amountCents: true } }),
+    // pacientes são milhares: o filtro busca ao digitar; só o já escolhido vem agora. Favorecidos (poucos) vêm todos.
     income
-      ? db.patient.findMany({ where: { active: true }, orderBy: { name: "asc" }, select: { id: true, name: true } })
+      ? Promise.resolve([] as { id: string; name: string }[])
       : db.professional.findMany({ where: { active: true }, orderBy: { name: "asc" }, select: { id: true, name: true } }),
+    income && partyId ? db.patient.findUnique({ where: { id: partyId }, select: { id: true, name: true } }) : null,
   ]);
 
   const pending = byStatus.find((s) => s.status === "PENDING")?._sum.amountCents ?? 0;
@@ -118,12 +121,19 @@ export default async function EntriesPage({
           <input type="date" name="to" defaultValue={to} className="input" />
         </FilterField>
         <FilterField label={income ? "Paciente" : "Favorecido (profissional ou fornecedor)"}>
-          <select name="party" defaultValue={partyId} className="input">
-            <option value="">Todos</option>
-            {parties.map((p) => (
-              <option key={p.id} value={p.id}>{p.name}</option>
-            ))}
-          </select>
+          {income ? (
+            <AsyncSearchSelect
+              name="party" endpoint="/api/busca/pacientes" extraParams={{ inactive: "1" }} emptyLabel="Todos"
+              initial={partyFilter ? { value: partyFilter.id, label: partyFilter.name } : null}
+            />
+          ) : (
+            <select name="party" defaultValue={partyId} className="input">
+              <option value="">Todos</option>
+              {parties.map((p) => (
+                <option key={p.id} value={p.id}>{p.name}</option>
+              ))}
+            </select>
+          )}
         </FilterField>
         <FilterField label="Descrição" className="min-w-48 flex-1">
           <input name="q" defaultValue={q} className="input" placeholder="Buscar…" />

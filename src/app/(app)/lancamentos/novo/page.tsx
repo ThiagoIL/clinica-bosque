@@ -15,8 +15,13 @@ export default async function NewEngagementPage({
   const sp = await searchParams;
   // o profissional logado só lança para si mesmo
   const own = await ownProfessionalId((await requireUser()).id);
-  const [patients, professionals, services, plans, prices] = await Promise.all([
-    db.patient.findMany({ where: { active: true }, orderBy: { name: "asc" }, select: { id: true, name: true, healthPlanId: true } }),
+  const patientIdParam = param(sp.patientId);
+  const [patientCount, defaultPatient, professionals, services, plans, prices] = await Promise.all([
+    db.patient.count({ where: { active: true } }),
+    // os pacientes não vêm todos para a tela (são milhares): o campo busca conforme se digita; aqui só o já escolhido
+    patientIdParam
+      ? db.patient.findUnique({ where: { id: patientIdParam }, select: { id: true, name: true, healthPlanId: true } })
+      : null,
     db.professional.findMany({
       where: { active: true, attends: true, ...(own ? { id: own } : {}) },
       orderBy: { name: "asc" },
@@ -33,7 +38,7 @@ export default async function NewEngagementPage({
   }
 
   const missing = [
-    patients.length === 0 && { label: "Cadastrar um paciente", href: "/pacientes/novo" },
+    patientCount === 0 && { label: "Cadastrar um paciente", href: "/pacientes/novo" },
     professionals.length === 0 && { label: "Cadastrar um profissional", href: "/profissionais?edit=new" },
     services.length === 0 && { label: "Cadastrar um serviço", href: "/servicos?edit=new" },
   ].filter(Boolean) as { label: string; href: string }[];
@@ -61,7 +66,7 @@ export default async function NewEngagementPage({
         />
       ) : (
         <EngagementForm
-          patients={patients.map((p) => ({ id: p.id, name: p.name, planId: p.healthPlanId }))}
+          defaultPatient={defaultPatient ? { id: defaultPatient.id, name: defaultPatient.name, planId: defaultPatient.healthPlanId } : null}
           professionals={professionals.map((p) => ({ id: p.id, name: p.name, specialty: p.specialty?.name ?? null }))}
           plans={plans}
           services={services.map((s) => ({
@@ -71,7 +76,7 @@ export default async function NewEngagementPage({
             prices: priceMap.get(s.id) ?? {},
           }))}
           defaults={{
-            patientId: param(sp.patientId),
+            patientId: defaultPatient?.id,
             professionalId: own ?? param(sp.professionalId),
             date: isDateString(date) ? date : todayString(),
             time: isTimeString(time) ? time : "08:00",

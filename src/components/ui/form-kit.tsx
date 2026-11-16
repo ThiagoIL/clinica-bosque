@@ -8,6 +8,7 @@ import { AlertCircle, CheckCircle2, Loader2 } from "lucide-react";
 import clsx from "clsx";
 import type { FormState } from "@/lib/form";
 import { SearchSelect } from "@/components/search-select";
+import { AsyncSearchSelect, type AsyncOption } from "@/components/async-search-select";
 
 const FormCtx = createContext<{ state: FormState; pending: boolean; readOnly: boolean }>({ state: {}, pending: false, readOnly: false });
 
@@ -379,6 +380,33 @@ export function SearchSelectField({
       <SearchSelect
         name={name} options={options} defaultValue={defaultValue} value={value} onChange={onChange}
         placeholder={placeholder} allowEmpty={allowEmpty} disabled={disabled || ro} invalid={!!error}
+      />
+    </FieldShell>
+  );
+}
+
+/** Como o SearchSelectField, mas a pesquisa é feita no servidor (listas enormes, como pacientes). */
+export function AsyncSearchSelectField({
+  name, label, required, hint, span, disabled, endpoint, extraParams, initial, value, onChange, allowEmpty = true, placeholder,
+}: BaseProps & {
+  endpoint: string;
+  /** Parâmetros fixos da busca (ex.: { inactive: "1" } para incluir inativos). */
+  extraParams?: Record<string, string>;
+  /** Opção já escolhida ao abrir a tela. */
+  initial?: AsyncOption | null;
+  /** Modo controlado (opcional). */
+  value?: string;
+  onChange?: (value: string, option: AsyncOption | null) => void;
+  allowEmpty?: boolean;
+  placeholder?: string;
+}) {
+  const error = useFieldError(name);
+  const ro = useReadOnly();
+  return (
+    <FieldShell label={label} name={name} error={error} hint={hint} required={required} span={span}>
+      <AsyncSearchSelect
+        name={name} endpoint={endpoint} extraParams={extraParams} initial={initial} value={value} onChange={onChange} allowEmpty={allowEmpty}
+        placeholder={placeholder} disabled={disabled || ro} invalid={!!error}
       />
     </FieldShell>
   );

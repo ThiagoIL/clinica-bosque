@@ -91,7 +91,7 @@ export default async function AgendaPage({
   const rangeStart = zoned(days[0], "00:00");
   const rangeEnd = zoned(addDays(days[days.length - 1], 1), "00:00");
 
-  const [items, professionals, specialties, patients, templates] = await Promise.all([
+  const [items, professionals, specialties, templates] = await Promise.all([
     db.appointment.findMany({
       where: {
         startsAt: { gte: rangeStart, lt: rangeEnd },
@@ -125,7 +125,6 @@ export default async function AgendaPage({
       select: { id: true, name: true },
     }),
     db.specialty.findMany({ orderBy: { name: "asc" }, select: { id: true, name: true } }),
-    db.patient.findMany({ orderBy: { name: "asc" }, select: { id: true, name: true } }),
     // modelos de mensagem do WhatsApp: o padrão primeiro, depois por nome
     db.messageTemplate.findMany({
       where: { active: true },
@@ -140,7 +139,10 @@ export default async function AgendaPage({
 
   // ids exatos para pré-preencher "Novo lançamento" quando o nome digitado é de um cadastro
   const same = (a: string, b: string) => a.localeCompare(b, "pt-BR", { sensitivity: "base" }) === 0;
-  const patientId = patientQ ? (patients.find((p) => same(p.name, patientQ))?.id ?? "") : "";
+  // (os pacientes não são carregados todos na tela: são milhares)
+  const patientId = patientQ
+    ? ((await db.patient.findFirst({ where: { name: { equals: patientQ, mode: "insensitive" } }, select: { id: true } }))?.id ?? "")
+    : "";
   const professionalId = own ?? (professionalQ ? (professionals.find((p) => same(p.name, professionalQ))?.id ?? "") : "");
 
   // a tela de atendimento é do profissional do atendimento (ou do administrador)
@@ -279,10 +281,9 @@ export default async function AgendaPage({
           <div className="min-w-48">
             <label className="label" htmlFor="f-pat">Paciente</label>
             <input
-              id="f-pat" name="patient" defaultValue={patientQ} list="f-patients"
-              placeholder="Digite para buscar…" autoComplete="off" className="input"
+              id="f-pat" name="patient" defaultValue={patientQ}
+              placeholder="Digite parte do nome…" autoComplete="off" className="input"
             />
-            <datalist id="f-patients">{patients.map((p) => <option key={p.id} value={p.name} />)}</datalist>
           </div>
           <div>
             <label className="label" htmlFor="f-date">Ir para a data</label>

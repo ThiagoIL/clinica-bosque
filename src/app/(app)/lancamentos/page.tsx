@@ -69,7 +69,7 @@ export default async function EngagementsPage({
       : {}),
   };
 
-  const [items, total, patients, professionals, specialties] = await Promise.all([
+  const [items, total, professionals, specialties] = await Promise.all([
     db.engagement.findMany({
       where,
       orderBy: { createdAt: "desc" },
@@ -83,7 +83,6 @@ export default async function EngagementsPage({
       },
     }),
     db.engagement.count({ where }),
-    db.patient.findMany({ orderBy: { name: "asc" }, select: { id: true, name: true } }),
     db.professional.findMany({
       where: { attends: true, ...(specialtyId ? { specialtyId } : {}) },
       orderBy: { name: "asc" },
@@ -106,8 +105,7 @@ export default async function EngagementsPage({
 
       <FilterBar action="/lancamentos">
         <FilterField label="Paciente" className="min-w-52">
-          <input name="patient" defaultValue={patientQ} list="f-patients" placeholder="Digite para buscar…" autoComplete="off" className="input" />
-          <datalist id="f-patients">{patients.map((p) => <option key={p.id} value={p.name} />)}</datalist>
+          <input name="patient" defaultValue={patientQ} placeholder="Digite parte do nome…" autoComplete="off" className="input" />
         </FilterField>
         {!own && (
           <>

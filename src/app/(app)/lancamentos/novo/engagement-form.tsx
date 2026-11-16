@@ -3,7 +3,7 @@
 import { useMemo, useState } from "react";
 import clsx from "clsx";
 import {
-  ActionForm, CheckboxField, FormActions, FormGrid, SearchSelectField, SelectField, SubmitButton, TextField, TextareaField,
+  ActionForm, AsyncSearchSelectField, CheckboxField, FormActions, FormGrid, SearchSelectField, SelectField, SubmitButton, TextField, TextareaField,
 } from "@/components/ui/form-kit";
 import { LinkButton } from "@/components/ui/primitives";
 import {
@@ -11,6 +11,7 @@ import {
 } from "@/lib/dates";
 import { WEEKDAY_OPTIONS, attendanceKindLabels, billingModeLabels, optionsOf, recurrenceLabels, repeatEndLabels } from "@/lib/labels";
 import { centsToInput, formatMoney, parseMoney } from "@/lib/money";
+import type { AsyncOption } from "@/components/async-search-select";
 import { createEngagement } from "../actions";
 
 type ServiceOption = {
@@ -22,16 +23,18 @@ type ServiceOption = {
 };
 
 type Props = {
-  patients: { id: string; name: string; planId: string | null }[];
+  /** Paciente já escolhido ao abrir a tela (vindo da agenda ou da ficha); os demais são buscados ao digitar. */
+  defaultPatient: { id: string; name: string; planId: string | null } | null;
   professionals: { id: string; name: string; specialty: string | null }[];
   services: ServiceOption[];
   plans: { id: string; name: string; isDefault: boolean }[];
   defaults: { patientId?: string; professionalId?: string; date: string; time: string };
 };
 
-export function EngagementForm({ patients, professionals, services, plans, defaults }: Props) {
+export function EngagementForm({ defaultPatient, professionals, services, plans, defaults }: Props) {
   const particularId = plans.find((p) => p.isDefault)?.id;
   const [patientId, setPatientId] = useState(defaults.patientId ?? "");
+  const [patientPlanId, setPatientPlanId] = useState<string | null>(defaultPatient?.planId ?? null);
   const [kind, setKind] = useState("SESSION");
   const [serviceId, setServiceId] = useState("");
   const [unitPrice, setUnitPrice] = useState("");
@@ -47,12 +50,11 @@ export function EngagementForm({ patients, professionals, services, plans, defau
   const [untilMonth, setUntilMonth] = useState("");
   const [billingMode, setBillingMode] = useState("PER_SESSION");
 
-  const patient = patients.find((p) => p.id === patientId);
-  const plan = plans.find((p) => p.id === patient?.planId) ?? plans.find((p) => p.isDefault);
+  const plan = plans.find((p) => p.id === patientPlanId) ?? plans.find((p) => p.isDefault);
   const service = services.find((s) => s.id === serviceId);
 
   /** Sugere o valor da tabela de preços do plano do paciente (ou do Particular, se o plano não tiver). */
-  function suggestPrice(svc: ServiceOption | undefined, pat: typeof patient) {
+  function suggestPrice(svc: ServiceOption | undefined, pat: { planId: string | null } | undefined) {
     if (!svc) {
       setUnitPrice("");
       setPriceNote("");
@@ -73,16 +75,18 @@ export function EngagementForm({ patients, professionals, services, plans, defau
     );
   }
 
-  function onPatientChange(id: string) {
+  function onPatientChange(id: string, option: AsyncOption | null) {
+    const planId = option?.meta?.planId ?? null;
     setPatientId(id);
-    if (service) suggestPrice(service, patients.find((p) => p.id === id));
+    setPatientPlanId(planId);
+    if (service) suggestPrice(service, id ? { planId } : undefined);
   }
 
   function onServiceChange(id: string) {
     setServiceId(id);
     const svc = services.find((s) => s.id === id);
     if (svc) setDuration(String(svc.duration));
-    suggestPrice(svc, patient);
+    suggestPrice(svc, patientId ? { planId: patientPlanId } : undefined);
   }
 
   const untilResolved =
@@ -111,10 +115,11 @@ export function EngagementForm({ patients, professionals, services, plans, defau
       <div className="card p-5">
         <h2 className="mb-4 text-sm">Atendimento</h2>
         <FormGrid>
-          <SearchSelectField
+          <AsyncSearchSelectField
             name="patientId" label="Paciente" required value={patientId} onChange={onPatientChange}
-            options={patients.map((p) => ({ value: p.id, label: p.name }))}
-            hint={patient ? `Plano de saúde: ${plan?.name ?? "Particular"}` : "Digite parte do nome para buscar"}
+            endpoint="/api/busca/pacientes"
+            initial={defaultPatient ? { value: defaultPatient.id, label: defaultPatient.name } : null}
+            hint={patientId ? `Plano de saúde: ${plan?.name ?? "Particular"}` : "Digite parte do nome, CPF ou telefone para buscar"}
           />
           <SearchSelectField
             name="professionalId" label="Profissional" required defaultValue={defaults.professionalId}
