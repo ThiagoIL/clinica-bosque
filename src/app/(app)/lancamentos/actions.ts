@@ -110,12 +110,11 @@ export async function createEngagement(_: FormState, formData: FormData): Promis
 
     const engagementId = await db.$transaction(async (tx) => {
       const conflicts = await findConflicts(tx, {
-        professionalId: professional.id,
         patientId: patient.id,
         slots,
       });
       if (conflicts.length > 0) {
-        throw new UserError(describeConflicts(conflicts, { professional: professional.name, patient: patient.name }));
+        throw new UserError(describeConflicts(conflicts, { patient: patient.name }));
       }
 
       const engagement = await tx.engagement.create({
@@ -262,13 +261,12 @@ export async function updateEngagement(_: FormState, formData: FormData): Promis
 
       if (professional.id !== e.professionalId && future.length > 0) {
         const conflicts = await findConflicts(tx, {
-          professionalId: professional.id,
           patientId: e.patientId,
           slots: future.map((a) => ({ startsAt: a.startsAt, endsAt: a.endsAt })),
           excludeAppointmentIds: futureIds,
         });
         if (conflicts.length) {
-          throw new UserError(describeConflicts(conflicts, { professional: professional.name, patient: e.patient.name }));
+          throw new UserError(describeConflicts(conflicts, { patient: e.patient.name }));
         }
         await tx.appointment.updateMany({ where: { id: { in: futureIds } }, data: { professionalId: professional.id } });
       }

@@ -20,9 +20,6 @@ function friendlyDatabaseError(error: unknown): string | null {
   const e = error as { code?: string; meta?: { target?: string[] | string; driverAdapterError?: unknown }; message?: string };
   const message = String(e.message ?? "");
 
-  if (message.includes("Appointment_no_professional_overlap")) {
-    return "O profissional já possui um atendimento neste horário.";
-  }
   if (message.includes("Appointment_no_patient_overlap")) {
     return "O paciente já possui um atendimento neste horário.";
   }

@@ -44,14 +44,13 @@ export async function setAppointmentStatus(_: FormState, formData: FormData): Pr
       // Reabrir um atendimento cancelado volta a ocupar o horário: revalida conflitos.
       if (appointment.status === "CANCELED" && status !== "CANCELED") {
         const conflicts = await findConflicts(tx, {
-          professionalId: appointment.professionalId,
           patientId: appointment.patientId,
           slots: [{ startsAt: appointment.startsAt, endsAt: appointment.endsAt }],
           excludeAppointmentIds: [id],
         });
         if (conflicts.length) {
           throw new UserError(
-            describeConflicts(conflicts, { professional: appointment.professional.name, patient: appointment.patient.name }),
+            describeConflicts(conflicts, { patient: appointment.patient.name }),
           );
         }
       }
@@ -110,14 +109,13 @@ export async function rescheduleAppointment(_: FormState, formData: FormData): P
 
       if (appointment.status !== "CANCELED") {
         const conflicts = await findConflicts(tx, {
-          professionalId: appointment.professionalId,
           patientId: appointment.patientId,
           slots: [{ startsAt, endsAt }],
           excludeAppointmentIds: [id],
         });
         if (conflicts.length) {
           throw new UserError(
-            describeConflicts(conflicts, { professional: appointment.professional.name, patient: appointment.patient.name }),
+            describeConflicts(conflicts, { patient: appointment.patient.name }),
           );
         }
       }
@@ -195,13 +193,12 @@ export async function moveAppointment(_: FormState, formData: FormData): Promise
       count = changes.length;
 
       const conflicts = await findConflicts(tx, {
-        professionalId: a.professionalId,
         patientId: a.patientId,
         slots: changes.map((c) => ({ startsAt: c.startsAt, endsAt: c.endsAt })),
         excludeAppointmentIds: changes.map((c) => c.id),
       });
       if (conflicts.length) {
-        throw new UserError(describeConflicts(conflicts, { professional: a.professional.name, patient: a.patient.name }));
+        throw new UserError(describeConflicts(conflicts, { patient: a.patient.name }));
       }
 
       // para a troca não esbarrar nos horários dos próprios atendimentos da série, atualiza na ordem certa

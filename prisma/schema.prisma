@@ -476,8 +476,8 @@ model Engagement {
   @@index([professionalId])
 }
 
-/// Conflitos de horário (profissional ou paciente) também são barrados no banco
-/// por constraints de exclusão — ver migration `appointment_overlap_guard`.
+/// O paciente não pode ter dois atendimentos ao mesmo tempo (constraint de exclusão no banco — ver migration
+/// `appointment_overlap_guard`). O profissional pode: a trava dele foi removida em `allow_professional_overlap`.
 model Appointment {
   id             String            @id @default(cuid())
   engagementId   String?
