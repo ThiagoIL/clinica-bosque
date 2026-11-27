@@ -62,29 +62,103 @@ function WhatsappIcon({ className }: { className?: string }) {
 }
 
 const WHATSAPP_MODE_KEY = "whatsapp-modo";
+const WHATSAPP_LEARNED_KEY = "whatsapp-modo-detectado";
+type WhatsappMode = "auto" | "app" | "web";
+
+function readStored<T extends string>(key: string, allowed: readonly T[]): T | null {
+  try {
+    const value = localStorage.getItem(key);
+    return allowed.includes(value as T) ? (value as T) : null;
+  } catch {
+    return null;
+  }
+}
+
+function store(key: string, value: string) {
+  try {
+    localStorage.setItem(key, value);
+  } catch {}
+}
+
+/** Abre o WhatsApp Web na mesma aba nomeada (o "noopener" faria abrir uma aba nova a cada clique). */
+function openWhatsappWeb(url: string) {
+  const win = window.open(url, "whatsapp-clinica");
+  if (!win) {
+    window.open(url, "_blank", "noopener");
+    return;
+  }
+  try {
+    win.opener = null; // o WhatsApp não precisa enxergar esta página
+  } catch {}
+  win.focus();
+}
 
 /**
  * Rodapé do card: escolha do modelo de mensagem (Cadastros > Mensagens do WhatsApp) e o botão que abre a conversa
- * com o paciente. Celular: abre o aplicativo. Computador: por padrão abre o aplicativo do WhatsApp (protocolo
- * `whatsapp://`), que abre uma conversa nova a cada clique mesmo com o aplicativo já aberto; quem usa só o WhatsApp
- * Web no navegador troca a opção logo abaixo (a escolha fica guardada neste computador).
+ * com o paciente.
+ *  - celular: abre o aplicativo;
+ *  - computador, "Automático" (padrão): tenta o aplicativo do WhatsApp (`whatsapp://`, que abre uma conversa nova a cada
+ *    clique); se o navegador não entregar o link a nenhum aplicativo (a janela continua em primeiro plano), vai para o
+ *    WhatsApp Web, e lembra o que funcionou neste computador;
+ *  - "Aplicativo" ou "WhatsApp Web": fixa a escolha.
  */
 function WhatsappSend({ whatsapp, phone }: { whatsapp: AgendaItemInfo["whatsapp"]; phone: boolean }) {
   const { templates, defaultId } = useWhatsappTemplates();
   const [chosen, setChosen] = useState<string | null>(null);
   const current = templates.find((t) => t.id === (chosen ?? defaultId)) ?? templates[0] ?? null;
-  const [mode, setMode] = useState<"app" | "web">("app");
+  const [mode, setMode] = useState<WhatsappMode>("auto");
+  const [learned, setLearned] = useState<"app" | "web" | null>(null);
   useEffect(() => {
-    try {
-      if (localStorage.getItem(WHATSAPP_MODE_KEY) === "web") setMode("web");
-    } catch {}
+    setMode(readStored(WHATSAPP_MODE_KEY, ["auto", "app", "web"] as const) ?? "auto");
+    setLearned(readStored(WHATSAPP_LEARNED_KEY, ["app", "web"] as const));
   }, []);
-  const useApp = phone || mode === "app";
-  function chooseMode(next: "app" | "web") {
+
+  // para onde o clique vai agora; "teste" = automático ainda sem saber o que este computador usa
+  const via: "app" | "web" | "teste" = phone ? "app" : mode === "auto" ? (learned ?? "teste") : mode;
+  const text = whatsapp ? renderTemplate(current?.body ?? DEFAULT_TEMPLATE_BODY, whatsapp.vars) : "";
+  const appUrl = whatsapp ? whatsappLink(whatsapp.number, text, true) : "";
+  const webUrl = whatsapp ? whatsappLink(whatsapp.number, text, false) : "";
+
+  function learn(result: "app" | "web") {
+    setLearned(result);
+    store(WHATSAPP_LEARNED_KEY, result);
+  }
+
+  function onSend(e: React.MouseEvent<HTMLAnchorElement>) {
+    if (via === "app") return; // o link do aplicativo segue normalmente
+    e.preventDefault();
+    if (via === "web") {
+      openWhatsappWeb(webUrl);
+      return;
+    }
+    // teste: entrega o link ao aplicativo e vê se a janela perdeu o foco (o aplicativo abriu) em até 2,5 s
+    let left = false;
+    const mark = () => {
+      left = true;
+    };
+    window.addEventListener("blur", mark);
+    document.addEventListener("visibilitychange", mark);
+    window.location.href = appUrl;
+    window.setTimeout(() => {
+      window.removeEventListener("blur", mark);
+      document.removeEventListener("visibilitychange", mark);
+      if (left) learn("app");
+      else {
+        learn("web");
+        openWhatsappWeb(webUrl);
+      }
+    }, 2500);
+  }
+
+  function chooseMode(next: WhatsappMode) {
     setMode(next);
-    try {
-      localStorage.setItem(WHATSAPP_MODE_KEY, next);
-    } catch {}
+    store(WHATSAPP_MODE_KEY, next);
+    if (next === "auto") {
+      setLearned(null); // volta a testar
+      try {
+        localStorage.removeItem(WHATSAPP_LEARNED_KEY);
+      } catch {}
+    }
   }
 
   return (
@@ -106,26 +180,11 @@ function WhatsappSend({ whatsapp, phone }: { whatsapp: AgendaItemInfo["whatsapp"
             <span className="flex-1 text-right text-xs text-muted">{current?.name ?? "Enviar a consulta ao paciente"}</span>
           )}
           <a
-            href={whatsappLink(whatsapp.number, renderTemplate(current?.body ?? DEFAULT_TEMPLATE_BODY, whatsapp.vars), useApp)}
-            target={useApp ? undefined : "whatsapp-clinica"}
-            rel={useApp ? undefined : "noopener"}
-            onClick={(e) => {
-              if (useApp) return; // o aplicativo recebe o link e abre a conversa nova
-              // "noopener" faz o navegador abrir uma aba NOVA a cada clique (ignora o nome da aba); abrindo por aqui a mesma
-              // aba do WhatsApp Web é reaproveitada e vem para a frente
-              e.preventDefault();
-              const url = e.currentTarget.href;
-              const win = window.open(url, "whatsapp-clinica");
-              if (!win) {
-                window.open(url, "_blank", "noopener");
-                return;
-              }
-              try {
-                win.opener = null; // o WhatsApp não precisa enxergar esta página
-              } catch {}
-              win.focus();
-            }}
-            title={useApp ? "Enviar pelo aplicativo do WhatsApp" : "Enviar pelo WhatsApp Web"}
+            href={via === "web" ? webUrl : appUrl}
+            target={via === "web" ? "whatsapp-clinica" : undefined}
+            rel={via === "web" ? "noopener" : undefined}
+            onClick={onSend}
+            title={via === "web" ? "Enviar pelo WhatsApp Web" : "Enviar pelo WhatsApp"}
             aria-label="Enviar a mensagem ao paciente pelo WhatsApp"
             className="inline-flex size-11 shrink-0 items-center justify-center rounded-full bg-[#25D366] text-white shadow-sm hover:bg-[#1fb857]"
           >
@@ -147,15 +206,20 @@ function WhatsappSend({ whatsapp, phone }: { whatsapp: AgendaItemInfo["whatsapp"
       )}
     </div>
     {whatsapp && !phone && (
-      <p className="mt-2 text-right text-xs text-muted">
-        {mode === "app" ? "Abre no aplicativo do WhatsApp. " : "Abre no WhatsApp Web (navegador). "}
-        <button
-          type="button"
-          onClick={() => chooseMode(mode === "app" ? "web" : "app")}
-          className="underline hover:text-ink"
+      <p className="mt-2 flex items-center justify-end gap-1.5 text-xs text-muted">
+        <label htmlFor="whatsapp-modo">Abrir em</label>
+        <select
+          id="whatsapp-modo"
+          value={mode}
+          onChange={(e) => chooseMode(e.target.value as WhatsappMode)}
+          className="rounded border border-line bg-surface px-1.5 py-0.5 text-xs text-ink"
         >
-          {mode === "app" ? "Usar o WhatsApp Web" : "Usar o aplicativo"}
-        </button>
+          <option value="auto">
+            {mode === "auto" && learned ? `Automático (${learned === "app" ? "aplicativo" : "WhatsApp Web"})` : "Automático"}
+          </option>
+          <option value="app">Aplicativo do WhatsApp</option>
+          <option value="web">WhatsApp Web (navegador)</option>
+        </select>
       </p>
     )}
     </div>
