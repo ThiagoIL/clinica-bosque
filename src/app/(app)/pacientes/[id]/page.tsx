@@ -2,15 +2,17 @@ import { notFound } from "next/navigation";
 import Link from "next/link";
 import clsx from "clsx";
 import { Download, FileText } from "lucide-react";
-import type { Patient } from "@/generated/prisma/client";
+import type { Patient, Prisma } from "@/generated/prisma/client";
 import { db } from "@/lib/db";
-import { ageFromBirth, formatDate, formatDateTime } from "@/lib/dates";
+import { addDays, ageFromBirth, formatDate, formatDateTime, isDateString, zoned } from "@/lib/dates";
 import { formatMoney } from "@/lib/money";
 import { formatPhone } from "@/lib/cpf";
 import { FILE_ACCEPT, MAX_FILES_PER_UPLOAD, MAX_FILE_BYTES, formatBytes } from "@/lib/contracts";
 import { appointmentStatusLabel, billingModeLabels, optionsOf, paymentMethodLabels } from "@/lib/labels";
 import { appointmentTone, engagementTone, entryDisplayStatus } from "@/lib/status";
-import { Badge, Card, EmptyState, LinkButton, PageHeader, param } from "@/components/ui/primitives";
+import { Badge, Card, EmptyState, FilterBar, LinkButton, PageHeader, Pagination, param } from "@/components/ui/primitives";
+import { KindFilter, PeriodFilter, ProfessionalFilter, StatusFilter } from "@/components/filter-fields";
+import { appointmentStatusOptions, appointmentStatusWhere, readAppointmentStatus, readScheduleFilters } from "@/lib/schedule-filters";
 import {
   ActionForm, ConfirmSubmit, FileField, FormActions, FormGrid, MaskedField, SelectField, SubmitButton, TextField,
   TextareaField,
@@ -119,7 +121,7 @@ export default async function PatientPage({
 
       {tab === "cadastro" && <RegistrationTab patient={patient} />}
       {tab === "anamnese" && <AnamnesisForm patient={patient} />}
-      {tab === "sessoes" && <SessionsTab patientId={id} />}
+      {tab === "sessoes" && <SessionsTab patientId={id} sp={sp} />}
       {tab === "financeiro" && <FinancialTab patientId={id} canFinance={canFinance} />}
       {tab === "documentos" && <DocumentsTab patientId={id} />}
     </>
@@ -160,17 +162,44 @@ function Stat({ label, value, tone }: { label: string; value: React.ReactNode; t
 
 // ───────────────────────── Sessões ─────────────────────────
 
-async function SessionsTab({ patientId }: { patientId: string }) {
-  const [appointments, evolutions, legacyNotes] = await Promise.all([
+const SESSIONS_PAGE_SIZE = 30;
+
+async function SessionsTab({ patientId, sp }: { patientId: string; sp: Record<string, string | string[] | undefined> }) {
+  // filtros das sessões: nesta tela o padrão é ver TODAS (agendadas, concluídas, ausentes e canceladas)
+  const filters = readScheduleFilters(sp);
+  const rawStatus = readAppointmentStatus(sp.status);
+  const status = rawStatus === "" ? "all" : rawStatus;
+  const from = isDateString(param(sp.from)) ? param(sp.from)! : "";
+  const to = isDateString(param(sp.to)) ? param(sp.to)! : "";
+  const page = Math.max(1, Number(param(sp.page)) || 1);
+  const where: Prisma.AppointmentWhereInput = {
+    patientId,
+    ...(filters.professionalId ? { professionalId: filters.professionalId } : {}),
+    ...(filters.kind ? { engagement: { kind: filters.kind } } : {}),
+    ...appointmentStatusWhere(status),
+    ...(from || to
+      ? { startsAt: { ...(from ? { gte: zoned(from, "00:00") } : {}), ...(to ? { lt: zoned(addDays(to, 1), "00:00") } : {}) } }
+      : {}),
+  };
+
+  const [appointments, total, professionalsOfPatient, evolutions, legacyNotes] = await Promise.all([
     db.appointment.findMany({
-      where: { patientId },
+      where,
       orderBy: { startsAt: "desc" },
-      take: 100,
+      skip: (page - 1) * SESSIONS_PAGE_SIZE,
+      take: SESSIONS_PAGE_SIZE,
       include: {
         professional: { select: { name: true } },
         service: { select: { name: true } },
         evolution: { select: { id: true } },
       },
+    }),
+    db.appointment.count({ where }),
+    // só os profissionais que já atenderam este paciente entram na lista do filtro
+    db.appointment.findMany({
+      where: { patientId },
+      distinct: ["professionalId"],
+      select: { professional: { select: { id: true, name: true } } },
     }),
     db.evolution.findMany({
       where: { patientId },
@@ -193,9 +222,20 @@ async function SessionsTab({ patientId }: { patientId: string }) {
 
   return (
     <div className="grid gap-6 xl:grid-cols-2">
-      <Card title="Sessões" description={`${appointments.length} atendimento(s) — mais recentes primeiro`} padded={false}>
+      <div>
+      <FilterBar action={`/pacientes/${patientId}`}>
+        <input type="hidden" name="tab" value="sessoes" />
+        <ProfessionalFilter
+          options={professionalsOfPatient.map((a) => ({ value: a.professional.id, label: a.professional.name })).sort((a, b) => a.label.localeCompare(b.label, "pt-BR"))}
+          defaultValue={filters.professionalId}
+        />
+        <PeriodFilter from={from} to={to} />
+        <KindFilter value={filters.kind} />
+        <StatusFilter value={rawStatus} options={appointmentStatusOptions("Todas").filter((o) => o.value !== "all")} />
+      </FilterBar>
+      <Card title="Sessões" description={`${total} atendimento(s) — mais recentes primeiro`} padded={false}>
         {appointments.length === 0 ? (
-          <div className="p-5"><EmptyState title="Nenhum atendimento" /></div>
+          <div className="p-5"><EmptyState title="Nenhum atendimento" description="Troque os filtros para ver outros atendimentos." /></div>
         ) : (
           <ul className="divide-y divide-line">
             {appointments.map((a) => (
@@ -213,6 +253,11 @@ async function SessionsTab({ patientId }: { patientId: string }) {
           </ul>
         )}
       </Card>
+      <Pagination
+        page={page} pageSize={SESSIONS_PAGE_SIZE} total={total} basePath={`/pacientes/${patientId}`}
+        params={{ tab: "sessoes", professionalId: filters.professionalId, from, to, kind: filters.kind, status: rawStatus }}
+      />
+      </div>
 
       <div className="space-y-6">
         <Card title="Evoluções" description="Registros de todos os profissionais, do mais recente ao mais antigo">

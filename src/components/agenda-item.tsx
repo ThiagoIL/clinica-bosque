@@ -91,6 +91,22 @@ function WhatsappSend({ whatsapp, phone }: { whatsapp: AgendaItemInfo["whatsapp"
             href={whatsappLink(whatsapp.number, renderTemplate(current?.body ?? DEFAULT_TEMPLATE_BODY, whatsapp.vars), phone)}
             target={phone ? undefined : "whatsapp-clinica"}
             rel="noopener"
+            onClick={(e) => {
+              if (phone) return;
+              // "noopener" faz o navegador abrir uma aba NOVA a cada clique (ignora o nome da aba); abrindo por aqui a mesma
+              // aba do WhatsApp Web é reaproveitada e vem para a frente
+              e.preventDefault();
+              const url = e.currentTarget.href;
+              const win = window.open(url, "whatsapp-clinica");
+              if (!win) {
+                window.open(url, "_blank", "noopener");
+                return;
+              }
+              try {
+                win.opener = null; // o WhatsApp não precisa enxergar esta página
+              } catch {}
+              win.focus();
+            }}
             title={phone ? "Enviar pelo WhatsApp" : "Enviar pelo WhatsApp Web"}
             aria-label="Enviar a mensagem ao paciente pelo WhatsApp"
             className="inline-flex size-11 shrink-0 items-center justify-center rounded-full bg-[#25D366] text-white shadow-sm hover:bg-[#1fb857]"

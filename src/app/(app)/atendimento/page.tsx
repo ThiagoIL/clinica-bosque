@@ -3,11 +3,14 @@ import type { Prisma } from "@/generated/prisma/client";
 import { db } from "@/lib/db";
 import { requireUser } from "@/lib/auth";
 import { addDays, formatDate, formatTime, isDateString, localParts, todayString, weekdayShort, zoned } from "@/lib/dates";
-import { appointmentStatusLabel, appointmentStatusLabels, optionsOf } from "@/lib/labels";
+import { appointmentStatusLabel } from "@/lib/labels";
 import { appointmentTone } from "@/lib/status";
-import { Badge, EmptyState, PageHeader, param } from "@/components/ui/primitives";
-import { SearchSelect } from "@/components/search-select";
-import { FiltersToggle } from "@/components/filters-toggle";
+import { Badge, EmptyState, FilterBar, PageHeader, param } from "@/components/ui/primitives";
+import { AbaFilter, KindFilter, PatientFilter, PeriodFilter, ProfessionalFilter, SpecialtyFilter, StatusFilter } from "@/components/filter-fields";
+import {
+  appointmentFilterWhere, appointmentStatusOptions, appointmentStatusWhere, readAppointmentStatus, readScheduleFilters,
+} from "@/lib/schedule-filters";
+import { patientOption, professionalOptions } from "@/lib/filter-options";
 
 export const metadata = { title: "Atendimento" };
 
@@ -28,7 +31,7 @@ export default async function AttendancePage({
   else if (!from) from = to;
   else if (!to) to = from;
   if (from > to) [from, to] = [to, from];
-  const status = param(sp.status) ?? "";
+  const status = readAppointmentStatus(sp.status);
   const isAdmin = user.role === "ADMIN";
 
   const me = await db.user.findUnique({
@@ -49,15 +52,24 @@ export default async function AttendancePage({
     );
   }
 
-  const professionals = isAdmin
-    ? await db.professional.findMany({ where: { attends: true }, orderBy: { name: "asc" }, select: { id: true, name: true } })
-    : [];
-  const professionalId = isAdmin ? (professionals.some((p) => p.id === param(sp.professionalId)) ? param(sp.professionalId)! : "") : me!.professionalId!;
+  // filtros padrão (os mesmos de Agenda e Lançamentos); quem não é administrador só vê os próprios atendimentos
+  const filters = readScheduleFilters(sp);
+  if (!isAdmin) {
+    filters.professionalId = me!.professionalId!;
+    filters.specialtyId = "";
+  }
+  const [professionals, specialties, patient] = await Promise.all([
+    isAdmin ? professionalOptions({ attends: true }) : Promise.resolve([]),
+    isAdmin ? db.specialty.findMany({ orderBy: { name: "asc" }, select: { id: true, name: true } }) : Promise.resolve([]),
+    patientOption(filters.patientId),
+  ]);
 
   const where: Prisma.AppointmentWhereInput = {
-    ...(professionalId ? { professionalId } : {}),
-    startsAt: { gte: zoned(from, "00:00"), lt: zoned(addDays(to, 1), "00:00") },
-    ...(status ? { status: status as keyof typeof appointmentStatusLabels } : { status: { not: "CANCELED" } }),
+    AND: [
+      { startsAt: { gte: zoned(from, "00:00"), lt: zoned(addDays(to, 1), "00:00") } },
+      appointmentFilterWhere(filters),
+      appointmentStatusWhere(status),
+    ],
   };
   const [items, total] = await Promise.all([
     db.appointment.findMany({
@@ -77,7 +89,9 @@ export default async function AttendancePage({
 
   const oneDay = from === to;
   const query = (over: Record<string, string>) => {
-    const q = new URLSearchParams({ from, to, ...(status ? { status } : {}), ...(isAdmin && professionalId ? { professionalId } : {}), ...over });
+    const keep: Record<string, string> = { patientId: filters.patientId, specialtyId: filters.specialtyId, kind: filters.kind, aba: filters.aba, status };
+    if (isAdmin) keep.professionalId = filters.professionalId;
+    const q = new URLSearchParams({ from, to, ...Object.fromEntries(Object.entries(keep).filter(([, v]) => v)), ...over });
     return `/atendimento?${q.toString()}`;
   };
 
@@ -92,42 +106,29 @@ export default async function AttendancePage({
         }
       />
 
-      <FiltersToggle>
-      <div className="card mb-4 p-4">
-        <form action="/atendimento" method="get" className="filter-form flex flex-wrap items-end gap-3">
-          <div>
-            <label className="label" htmlFor="a-from">De</label>
-            <input id="a-from" type="date" name="from" defaultValue={from} className="input" />
-          </div>
-          <div>
-            <label className="label" htmlFor="a-to">Até</label>
-            <input id="a-to" type="date" name="to" defaultValue={to} className="input" />
-          </div>
-          {isAdmin && (
-            <div className="min-w-48">
-              <label className="label" htmlFor="a-prof">Profissional</label>
-              <SearchSelect
-                id="a-prof" name="professionalId" defaultValue={professionalId} emptyLabel="Todos"
-                options={professionals.map((p) => ({ value: p.id, label: p.name }))}
-              />
-            </div>
-          )}
-          <div>
-            <label className="label" htmlFor="a-status">Situação</label>
-            <select id="a-status" name="status" defaultValue={status} className="input">
-              <option value="">Todas (sem cancelados)</option>
-              {optionsOf(appointmentStatusLabels).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-            </select>
-          </div>
-          <button type="submit" className="btn btn-primary">Filtrar</button>
-          <div className="ml-auto flex items-center gap-2">
+      <FilterBar
+        action="/atendimento"
+        clearHref={`/atendimento?from=${today}&to=${today}`}
+        aside={
+          <>
             <Link href={query({ from: today, to: today })} className="btn btn-outline btn-sm">Hoje</Link>
             <Link href={query({ from: addDays(today, -6), to: today })} className="btn btn-outline btn-sm">Últimos 7 dias</Link>
             <Link href={query({ from: today, to: addDays(today, 6) })} className="btn btn-outline btn-sm">Próximos 7 dias</Link>
-          </div>
-        </form>
-      </div>
-      </FiltersToggle>
+          </>
+        }
+      >
+        <PatientFilter initial={patient} />
+        {isAdmin && (
+          <>
+            <ProfessionalFilter options={professionals} defaultValue={filters.professionalId} />
+            <SpecialtyFilter options={specialties.map((s) => ({ value: s.id, label: s.name }))} defaultValue={filters.specialtyId} />
+          </>
+        )}
+        <PeriodFilter from={from} to={to} />
+        <KindFilter value={filters.kind} />
+        <AbaFilter value={filters.aba} />
+        <StatusFilter value={status} options={appointmentStatusOptions("Todas (sem cancelados)")} />
+      </FilterBar>
 
       {items.length === 0 ? (
         <EmptyState title="Nenhum atendimento neste período" description="Troque as datas ou a situação para ver outros atendimentos." />

@@ -7,7 +7,16 @@ import { getFinanceOptions, kindFromSlug } from "@/lib/finance";
 import { entryDisplayStatus } from "@/lib/status";
 import { optionsOf, paymentMethodLabels } from "@/lib/labels";
 import {
-  ActionForm, AsyncSearchSelectField, ConfirmSubmit, FormActions, FormGrid, SelectField, SubmitButton, TextField, TextareaField,
+  ActionForm,
+  AsyncSearchSelectField,
+  ConfirmSubmit,
+  FormActions,
+  FormGrid,
+  SearchSelectField,
+  SelectField,
+  SubmitButton,
+  TextField,
+  TextareaField,
 } from "@/components/ui/form-kit";
 import { Badge, Card, PageHeader } from "@/components/ui/primitives";
 import { cancelEntry, reopenEntry, settleEntry, updateEntry } from "../../actions";
@@ -63,7 +72,7 @@ export default async function EntryPage({ params }: { params: Promise<{ kind: st
                     initial={patient ? { value: patient.id, label: patient.name } : null}
                   />
                 ) : (
-                  <SelectField
+                  <SearchSelectField
                     name="professionalId" label="Favorecido (profissional ou fornecedor)" defaultValue={entry.professionalId}
                     options={parties.map((p) => ({ value: p.id, label: p.name }))}
                   />

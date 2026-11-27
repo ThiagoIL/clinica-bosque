@@ -3,7 +3,18 @@ import { db } from "@/lib/db";
 import { centsToInput, formatMoney } from "@/lib/money";
 import { formatDateTime } from "@/lib/dates";
 import { WEEKDAY_OPTIONS, attendanceKindLabels, billingModeLabels, optionsOf, recurrenceLabels } from "@/lib/labels";
-import { ActionForm, CheckboxField, DeleteButton, FormActions, FormGrid, SelectField, SubmitButton, TextField, TextareaField } from "@/components/ui/form-kit";
+import {
+  ActionForm,
+  CheckboxField,
+  DeleteButton,
+  FormActions,
+  FormGrid,
+  SearchSelectField,
+  SelectField,
+  SubmitButton,
+  TextField,
+  TextareaField,
+} from "@/components/ui/form-kit";
 import { Card, LinkButton, PageHeader } from "@/components/ui/primitives";
 import { requireUser } from "@/lib/auth";
 import { ownProfessionalId } from "@/lib/scope";
@@ -53,12 +64,12 @@ export default async function EditEngagementPage({ params }: { params: Promise<{
           <ActionForm action={updateEngagement}>
             <input type="hidden" name="id" value={e.id} />
             <FormGrid cols={2}>
-              <SelectField
+              <SearchSelectField
                 name="professionalId" label="Profissional" required allowEmpty={false} defaultValue={e.professionalId}
                 options={professionals.map((p) => ({ value: p.id, label: p.name }))}
                 hint="Vale para os atendimentos futuros em aberto"
               />
-              <SelectField
+              <SearchSelectField
                 name="serviceId" label="Serviço" required allowEmpty={false} defaultValue={e.serviceId}
                 options={services.map((s) => ({ value: s.id, label: s.name }))}
                 hint="Vale para os atendimentos futuros em aberto"

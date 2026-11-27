@@ -6,7 +6,7 @@ import { ChevronDown, SlidersHorizontal } from "lucide-react";
 import clsx from "clsx";
 
 /** Parâmetros da URL que não são filtros (paginação, edição, janela aberta, visão da agenda). */
-const NOT_FILTERS = new Set(["page", "edit", "a", "view", "date"]);
+const NOT_FILTERS = new Set(["page", "edit", "a", "view", "date", "tab"]);
 
 /**
  * No celular os filtros ficam recolhidos atrás de um botão "Filtros" (mostra quantos estão ativos);

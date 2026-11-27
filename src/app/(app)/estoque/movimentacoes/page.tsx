@@ -3,9 +3,17 @@ import { formatMoney } from "@/lib/money";
 import { formatDate, todayString } from "@/lib/dates";
 import { optionsOf, stockMovementLabels } from "@/lib/labels";
 import {
-  ActionForm, CheckboxField, FormActions, FormGrid, SelectField, SubmitButton, TextField,
+  ActionForm,
+  CheckboxField,
+  FormActions,
+  FormGrid,
+  SearchSelectField,
+  SelectField,
+  SubmitButton,
+  TextField,
 } from "@/components/ui/form-kit";
 import { Badge, Card, EmptyState, FilterBar, FilterField, PageHeader, Pagination, param } from "@/components/ui/primitives";
+import { SearchSelect } from "@/components/search-select";
 import { registerMovement } from "../actions";
 
 export const metadata = { title: "Movimentações de estoque" };
@@ -45,7 +53,7 @@ export default async function MovementsPage({
       <Card title="Nova movimentação" className="mb-6">
         <ActionForm action={registerMovement} resetOnSuccess>
           <FormGrid cols={4}>
-            <SelectField
+            <SearchSelectField
               name="itemId" label="Item" required span={2} defaultValue={itemId}
               options={items.map((i) => ({ value: i.id, label: `${i.name} (saldo: ${i.quantity} ${i.unit})` }))}
             />
@@ -60,7 +68,7 @@ export default async function MovementsPage({
             <TextField name="occurredOn" label="Data" type="date" required defaultValue={todayString()} />
             <TextField name="reason" label="Motivo / observação" span={2} />
             <TextField name="unitCost" label="Custo unitário (R$) — só entradas" inputMode="decimal" />
-            <SelectField
+            <SearchSelectField
               name="professionalId" label="Favorecido (profissional ou fornecedor) (entradas)"
               options={professionals.map((s) => ({ value: s.id, label: s.name }))}
             />
@@ -75,10 +83,10 @@ export default async function MovementsPage({
 
       <FilterBar action="/estoque/movimentacoes">
         <FilterField label="Item" className="min-w-64">
-          <select name="item" defaultValue={itemId} className="input">
-            <option value="">Todos os itens</option>
-            {items.map((i) => <option key={i.id} value={i.id}>{i.name}</option>)}
-          </select>
+          <SearchSelect
+            name="item" defaultValue={itemId} emptyLabel="Todos (digite o nome)"
+            options={items.map((i) => ({ value: i.id, label: i.name }))}
+          />
         </FilterField>
       </FilterBar>
 

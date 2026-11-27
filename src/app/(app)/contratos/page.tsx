@@ -7,6 +7,7 @@ import { addDays, dateOnly, formatDate, todayString } from "@/lib/dates";
 import { EXPIRING_DAYS, contractDisplay } from "@/lib/contracts";
 import { formatMoney } from "@/lib/money";
 import { Badge, EmptyState, FilterBar, FilterField, LinkButton, PageHeader, Pagination, Stat, param } from "@/components/ui/primitives";
+import { ProfessionalFilter } from "@/components/filter-fields";
 
 export const metadata = { title: "Contratos" };
 const PAGE_SIZE = 25;
@@ -109,12 +110,10 @@ export default async function ContractsPage({
 
       <FilterBar action="/contratos">
         <input type="hidden" name="status" value={status} />
-        <FilterField label="Profissional / fornecedor" className="min-w-52">
-          <select name="professional" defaultValue={professionalId} className="input">
-            <option value="">Todos</option>
-            {professionals.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-          </select>
-        </FilterField>
+        <ProfessionalFilter
+          name="professional" label="Profissional / fornecedor" defaultValue={professionalId}
+          options={professionals.map((c) => ({ value: c.id, label: c.name }))}
+        />
         <FilterField label="Buscar (título, nº ou nome)" className="min-w-64 flex-1">
           <input name="q" defaultValue={q} className="input" placeholder="Digite para buscar…" />
         </FilterField>

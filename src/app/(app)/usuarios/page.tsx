@@ -3,7 +3,17 @@ import { db } from "@/lib/db";
 import { requireAdmin } from "@/lib/auth";
 import { formatDateTime } from "@/lib/dates";
 import { optionsOf, userRoleLabels } from "@/lib/labels";
-import { ActionForm, CheckboxField, DeleteButton, FormActions, FormGrid, SelectField, SubmitButton, TextField } from "@/components/ui/form-kit";
+import {
+  ActionForm,
+  CheckboxField,
+  DeleteButton,
+  FormActions,
+  FormGrid,
+  SearchSelectField,
+  SelectField,
+  SubmitButton,
+  TextField,
+} from "@/components/ui/form-kit";
 import { Badge, Card, LinkButton, PageHeader, SearchBar, param } from "@/components/ui/primitives";
 import { deleteUser, saveUser } from "./actions";
 
@@ -76,7 +86,7 @@ export default async function UsersPage({
                     : "Vale só para o nível Usuário. Sem perfil, o usuário não acessa os módulos. O financeiro (módulo e cobranças do paciente) só aparece se o perfil liberar o módulo Financeiro."
                 }
               />
-              <SelectField
+              <SearchSelectField
                 name="professionalId" label="Este usuário é um profissional?" placeholder="Não, não atende pacientes"
                 options={professionals.map((p) => ({ value: p.id, label: p.name }))}
                 defaultValue={editing?.professionalId}

@@ -1,5 +1,14 @@
 import type { Contract } from "@/generated/prisma/client";
-import { ActionForm, FileField, FormActions, FormGrid, SelectField, SubmitButton, TextField, TextareaField } from "@/components/ui/form-kit";
+import {
+  ActionForm,
+  FileField,
+  FormActions,
+  FormGrid,
+  SearchSelectField,
+  SubmitButton,
+  TextField,
+  TextareaField,
+} from "@/components/ui/form-kit";
 import { LinkButton } from "@/components/ui/primitives";
 import { FILE_ACCEPT, MAX_FILES_PER_UPLOAD, MAX_FILE_BYTES, formatBytes } from "@/lib/contracts";
 import { dateOnlyToString } from "@/lib/dates";
@@ -19,7 +28,7 @@ export function ContractForm({
     <ActionForm action={saveContract}>
       {contract && <input type="hidden" name="id" value={contract.id} />}
       <FormGrid>
-        <SelectField
+        <SearchSelectField
           name="professionalId" label="Profissional / fornecedor" required span={2}
           options={professionals.map((c) => ({ value: c.id, label: c.name }))}
           defaultValue={contract?.professionalId ?? defaultProfessionalId}

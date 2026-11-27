@@ -10,16 +10,19 @@ import {
 } from "@/lib/dates";
 import { appointmentStatusLabel, appointmentStatusLabels } from "@/lib/labels";
 import { appointmentColors } from "@/lib/status";
-import { LinkButton, PageHeader, param } from "@/components/ui/primitives";
+import { FilterBar, FilterField, LinkButton, PageHeader, param } from "@/components/ui/primitives";
 import { AgendaItem, type AgendaItemInfo } from "@/components/agenda-item";
-import { FiltersToggle } from "@/components/filters-toggle";
 import { getAccess } from "@/lib/auth";
 import { levelOf } from "@/lib/access";
 import { ownProfessionalId } from "@/lib/scope";
 import { appointmentVars, whatsappNumber } from "@/lib/whatsapp";
 import { WhatsappTemplatesProvider } from "@/components/whatsapp-templates";
 import { AbaIcon } from "@/components/aba-badge";
-import { SearchSelect } from "@/components/search-select";
+import { AbaFilter, KindFilter, PatientFilter, ProfessionalFilter, SpecialtyFilter, StatusFilter } from "@/components/filter-fields";
+import {
+  appointmentFilterWhere, appointmentStatusOptions, appointmentStatusWhere, readAppointmentStatus, readScheduleFilters,
+} from "@/lib/schedule-filters";
+import { patientOption, professionalOptions } from "@/lib/filter-options";
 
 export const metadata = { title: "Agenda" };
 
@@ -51,26 +54,17 @@ export default async function AgendaPage({
   const onPhone = /Android|iPhone|iPod|Mobile/i.test((await headers()).get("user-agent") ?? "");
   const view = (["day", "week", "month"] as const).find((v) => v === param(sp.view)) ?? (onPhone ? "day" : "week");
   const date = isDateString(param(sp.date)) ? param(sp.date)! : today;
-  const specialtyId = param(sp.specialtyId) ?? "";
-  // paciente/profissional: busca por nome (ou, vindo de um link, pelo id)
-  let patientQ = param(sp.patient)?.trim() ?? "";
-  let professionalQ = param(sp.professional)?.trim() ?? "";
-  const patientIdParam = param(sp.patientId) ?? "";
-  const professionalIdParam = param(sp.professionalId) ?? "";
   const access = await getAccess();
   // profissional logado (usuário comum ligado a um profissional): só enxerga os próprios atendimentos
   const own = access.user ? await ownProfessionalId(access.user.id) : null;
-  if (!patientQ && patientIdParam) {
-    patientQ = (await db.patient.findUnique({ where: { id: patientIdParam }, select: { name: true } }))?.name ?? "";
+  // filtros padrão (os mesmos de Lançamentos e Atendimento): paciente, profissional, especialidade, tipo, ABA e situação
+  const filters = readScheduleFilters(sp);
+  if (own) {
+    filters.professionalId = own;
+    filters.specialtyId = "";
   }
-  if (own) professionalQ = "";
-  else if (!professionalQ && professionalIdParam) {
-    professionalQ = (await db.professional.findUnique({ where: { id: professionalIdParam }, select: { name: true } }))?.name ?? "";
-  }
-  const showCanceled = param(sp.canceled) === "1";
-  // filtro ABA: "1" só pacientes ABA, "0" só os que não são
-  const abaParam = param(sp.aba) === "1" ? "1" : param(sp.aba) === "0" ? "0" : "";
-  const aba = abaParam === "1" ? true : abaParam === "0" ? false : undefined;
+  const status = readAppointmentStatus(sp.status, sp.canceled);
+  const showCanceled = status === "all" || status === "CANCELED";
   const selectedId = param(sp.a);
   const canLaunch = levelOf(access, "LANCAMENTOS") === "EDIT";
   const canMoveAny = levelOf(access, "AGENDA") === "EDIT" || canLaunch;
@@ -91,23 +85,10 @@ export default async function AgendaPage({
   const rangeStart = zoned(days[0], "00:00");
   const rangeEnd = zoned(addDays(days[days.length - 1], 1), "00:00");
 
-  const [items, professionals, specialties, templates] = await Promise.all([
+  const [items, professionals, specialties, templates, patient] = await Promise.all([
     db.appointment.findMany({
       where: {
-        startsAt: { gte: rangeStart, lt: rangeEnd },
-        ...(own ? { professionalId: own } : {}),
-        ...(professionalQ || specialtyId
-          ? {
-              professional: {
-                ...(professionalQ ? { name: { contains: professionalQ, mode: "insensitive" as const } } : {}),
-                ...(specialtyId ? { specialtyId } : {}),
-              },
-            }
-          : {}),
-        ...(patientQ ? { patient: { name: { contains: patientQ, mode: "insensitive" as const } } } : {}),
-        // ABA: atendimentos sem lançamento contam como "não ABA"
-        ...(aba === true ? { engagement: { aba: true } } : aba === false ? { OR: [{ engagementId: null }, { engagement: { aba: false } }] } : {}),
-        ...(showCanceled ? {} : { status: { not: "CANCELED" } }),
+        AND: [{ startsAt: { gte: rangeStart, lt: rangeEnd } }, appointmentFilterWhere(filters), appointmentStatusWhere(status)],
       },
       orderBy: { startsAt: "asc" },
       include: {
@@ -119,31 +100,24 @@ export default async function AgendaPage({
         statusChangedBy: { select: { name: true } },
       },
     }),
-    db.professional.findMany({
-      where: { active: true, attends: true, ...(own ? { id: own } : {}), ...(specialtyId ? { specialtyId } : {}) },
-      orderBy: { name: "asc" },
-      select: { id: true, name: true },
-    }),
-    db.specialty.findMany({ orderBy: { name: "asc" }, select: { id: true, name: true } }),
+    own ? Promise.resolve([]) : professionalOptions({ attends: true }),
+    own ? Promise.resolve([]) : db.specialty.findMany({ orderBy: { name: "asc" }, select: { id: true, name: true } }),
     // modelos de mensagem do WhatsApp: o padrão primeiro, depois por nome
     db.messageTemplate.findMany({
       where: { active: true },
       orderBy: [{ isDefault: "desc" }, { name: "asc" }],
       select: { id: true, name: true, body: true, isDefault: true },
     }),
+    patientOption(filters.patientId),
   ]);
   const whatsappTemplates = {
     templates: templates.map(({ id, name, body }) => ({ id, name, body })),
     defaultId: templates[0]?.id ?? null,
   };
 
-  // ids exatos para pré-preencher "Novo lançamento" quando o nome digitado é de um cadastro
-  const same = (a: string, b: string) => a.localeCompare(b, "pt-BR", { sensitivity: "base" }) === 0;
-  // (os pacientes não são carregados todos na tela: são milhares)
-  const patientId = patientQ
-    ? ((await db.patient.findFirst({ where: { name: { equals: patientQ, mode: "insensitive" } }, select: { id: true } }))?.id ?? "")
-    : "";
-  const professionalId = own ?? (professionalQ ? (professionals.find((p) => same(p.name, professionalQ))?.id ?? "") : "");
+  // ids para pré-preencher "Novo lançamento" com o paciente e o profissional filtrados
+  const patientId = filters.patientId;
+  const professionalId = filters.professionalId;
 
   // a tela de atendimento é do profissional do atendimento (ou do administrador)
   const toInfo: ToInfo = (a) => {
@@ -198,7 +172,8 @@ export default async function AgendaPage({
   const build = (over: Record<string, string | undefined>) => {
     const q = new URLSearchParams();
     const merged: Record<string, string | undefined> = {
-      view, date, specialtyId, professional: professionalQ, patient: patientQ, aba: abaParam, canceled: showCanceled ? "1" : undefined, ...over,
+      view, date, patientId: filters.patientId, professionalId: own ? "" : filters.professionalId, specialtyId: filters.specialtyId,
+      kind: filters.kind, aba: filters.aba, status, ...over,
     };
     for (const [k, v] of Object.entries(merged)) if (v) q.set(k, v);
     return `/agenda?${q.toString()}`;
@@ -256,55 +231,22 @@ export default async function AgendaPage({
           </div>
         </div>
 
-        <FiltersToggle>
-        <form action="/agenda" method="get" className="filter-form flex flex-wrap items-end gap-3">
+        <FilterBar action="/agenda" embedded clearHref={`/agenda?view=${view}`}>
           <input type="hidden" name="view" value={view} />
+          <PatientFilter initial={patient} />
           {!own && (
             <>
-              <div className="min-w-44">
-                <label className="label" htmlFor="f-spec">Especialidade</label>
-                <SearchSelect
-                  id="f-spec" name="specialtyId" defaultValue={specialtyId} emptyLabel="Todas"
-                  options={specialties.map((s) => ({ value: s.id, label: s.name }))}
-                />
-              </div>
-              <div className="min-w-48">
-                <label className="label" htmlFor="f-prof">Profissional</label>
-                <input
-                  id="f-prof" name="professional" defaultValue={professionalQ} list="f-professionals"
-                  placeholder="Digite para buscar…" autoComplete="off" className="input"
-                />
-                <datalist id="f-professionals">{professionals.map((p) => <option key={p.id} value={p.name} />)}</datalist>
-              </div>
+              <ProfessionalFilter options={professionals} defaultValue={filters.professionalId} />
+              <SpecialtyFilter options={specialties.map((s) => ({ value: s.id, label: s.name }))} defaultValue={filters.specialtyId} />
             </>
           )}
-          <div className="min-w-48">
-            <label className="label" htmlFor="f-pat">Paciente</label>
-            <input
-              id="f-pat" name="patient" defaultValue={patientQ}
-              placeholder="Digite parte do nome…" autoComplete="off" className="input"
-            />
-          </div>
-          <div>
-            <label className="label" htmlFor="f-date">Ir para a data</label>
-            <input id="f-date" type="date" name="date" defaultValue={date} className="input" />
-          </div>
-          <div className="min-w-36">
-            <label className="label" htmlFor="f-aba">Paciente ABA</label>
-            <select id="f-aba" name="aba" defaultValue={abaParam} className="input">
-              <option value="">Todos</option>
-              <option value="1">Somente ABA</option>
-              <option value="0">Não ABA</option>
-            </select>
-          </div>
-          <label className="flex items-center gap-2 pb-2 text-sm">
-            <input type="checkbox" name="canceled" value="1" defaultChecked={showCanceled} className="size-4 accent-brand-600" />
-            Mostrar cancelados
-          </label>
-          <button type="submit" className="btn btn-primary">Aplicar</button>
-          <Link href={`/agenda?view=${view}`} className="btn btn-ghost">Limpar</Link>
-        </form>
-        </FiltersToggle>
+          <FilterField label="Ir para a data">
+            <input type="date" name="date" defaultValue={date} className="input" />
+          </FilterField>
+          <KindFilter value={filters.kind} />
+          <AbaFilter value={filters.aba} />
+          <StatusFilter value={status} options={appointmentStatusOptions("Todas (sem cancelados)")} />
+        </FilterBar>
 
         <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">
           {(Object.keys(appointmentColors) as (keyof typeof appointmentColors)[])

@@ -8,9 +8,11 @@ import { attendanceKindLabels, engagementStatusLabels, recurrenceLabels, options
 import { engagementTone } from "@/lib/status";
 import { requireUser } from "@/lib/auth";
 import { ownProfessionalId } from "@/lib/scope";
-import { Badge, EmptyState, FilterBar, FilterField, LinkButton, PageHeader, Pagination, param } from "@/components/ui/primitives";
+import { Badge, EmptyState, FilterBar, LinkButton, PageHeader, Pagination, param } from "@/components/ui/primitives";
 import { AbaBadge } from "@/components/aba-badge";
-import { SearchSelect } from "@/components/search-select";
+import { AbaFilter, KindFilter, PatientFilter, PeriodFilter, ProfessionalFilter, SpecialtyFilter, StatusFilter } from "@/components/filter-fields";
+import { engagementFilterWhere, readScheduleFilters } from "@/lib/schedule-filters";
+import { patientOption, professionalOptions } from "@/lib/filter-options";
 
 export const metadata = { title: "Lançamentos" };
 const PAGE_SIZE = 20;
@@ -24,36 +26,19 @@ export default async function EngagementsPage({
   // o profissional logado só vê os próprios lançamentos
   const own = await ownProfessionalId((await requireUser()).id);
   const status = param(sp.status) ?? "";
-  // paciente/profissional: busca por nome (ou, vindo de um link, pelo id)
-  const patientIdParam = param(sp.patientId) ?? "";
-  const professionalIdParam = param(sp.professionalId) ?? "";
-  let patientQ = param(sp.patient)?.trim() ?? "";
-  let professionalQ = own ? "" : (param(sp.professional)?.trim() ?? "");
-  const specialtyId = own ? "" : (param(sp.specialtyId) ?? "");
-  // ABA: "1" só pacientes ABA, "0" só os que não são
-  const abaParam = param(sp.aba);
-  const aba = abaParam === "1" ? true : abaParam === "0" ? false : undefined;
-  const kindParam = param(sp.kind) ?? "";
-  const kind = kindParam in attendanceKindLabels ? (kindParam as keyof typeof attendanceKindLabels) : undefined;
+  // filtros padrão (iguais aos da agenda); o profissional logado só vê os próprios lançamentos
+  const filters = readScheduleFilters(sp);
+  if (own) {
+    filters.professionalId = own;
+    filters.specialtyId = "";
+  }
   const from = isDateString(param(sp.from)) ? param(sp.from)! : "";
   const to = isDateString(param(sp.to)) ? param(sp.to)! : "";
   const page = Math.max(1, Number(param(sp.page)) || 1);
 
-  if (!patientQ && patientIdParam) {
-    patientQ = (await db.patient.findUnique({ where: { id: patientIdParam }, select: { name: true } }))?.name ?? "";
-  }
-  if (!own && !professionalQ && professionalIdParam) {
-    professionalQ = (await db.professional.findUnique({ where: { id: professionalIdParam }, select: { name: true } }))?.name ?? "";
-  }
-
   const where: Prisma.EngagementWhereInput = {
     ...(status ? { status: status as "ACTIVE" | "COMPLETED" | "CANCELED" } : {}),
-    ...(patientQ ? { patient: { name: { contains: patientQ, mode: "insensitive" } } } : {}),
-    ...(own ? { professionalId: own } : {}),
-    ...(professionalQ ? { professional: { name: { contains: professionalQ, mode: "insensitive" }, ...(specialtyId ? { specialtyId } : {}) } } : {}),
-    ...(specialtyId && !professionalQ ? { professional: { specialtyId } } : {}),
-    ...(kind ? { kind } : {}),
-    ...(aba !== undefined ? { aba } : {}),
+    ...engagementFilterWhere(filters),
     // período: lançamentos com algum atendimento entre as datas
     ...(from || to
       ? {
@@ -69,7 +54,7 @@ export default async function EngagementsPage({
       : {}),
   };
 
-  const [items, total, professionals, specialties] = await Promise.all([
+  const [items, total, professionals, specialties, patient] = await Promise.all([
     db.engagement.findMany({
       where,
       orderBy: { createdAt: "desc" },
@@ -83,12 +68,9 @@ export default async function EngagementsPage({
       },
     }),
     db.engagement.count({ where }),
-    db.professional.findMany({
-      where: { attends: true, ...(specialtyId ? { specialtyId } : {}) },
-      orderBy: { name: "asc" },
-      select: { id: true, name: true },
-    }),
-    db.specialty.findMany({ orderBy: { name: "asc" }, select: { id: true, name: true } }),
+    own ? Promise.resolve([]) : professionalOptions({ attends: true }),
+    own ? Promise.resolve([]) : db.specialty.findMany({ orderBy: { name: "asc" }, select: { id: true, name: true } }),
+    patientOption(filters.patientId),
   ]);
 
   return (
@@ -104,48 +86,20 @@ export default async function EngagementsPage({
       />
 
       <FilterBar action="/lancamentos">
-        <FilterField label="Paciente" className="min-w-52">
-          <input name="patient" defaultValue={patientQ} placeholder="Digite parte do nome…" autoComplete="off" className="input" />
-        </FilterField>
+        <PatientFilter initial={patient} />
         {!own && (
           <>
-            <FilterField label="Especialidade" className="min-w-44">
-              <SearchSelect
-                name="specialtyId" defaultValue={specialtyId} emptyLabel="Todas"
-                options={specialties.map((s) => ({ value: s.id, label: s.name }))}
-              />
-            </FilterField>
-            <FilterField label="Profissional" className="min-w-52">
-              <input name="professional" defaultValue={professionalQ} list="f-professionals" placeholder="Digite para buscar…" autoComplete="off" className="input" />
-              <datalist id="f-professionals">{professionals.map((p) => <option key={p.id} value={p.name} />)}</datalist>
-            </FilterField>
+            <ProfessionalFilter options={professionals} defaultValue={filters.professionalId} />
+            <SpecialtyFilter options={specialties.map((s) => ({ value: s.id, label: s.name }))} defaultValue={filters.specialtyId} />
           </>
         )}
-        <FilterField label="Atendimentos de">
-          <input type="date" name="from" defaultValue={from} className="input" />
-        </FilterField>
-        <FilterField label="até">
-          <input type="date" name="to" defaultValue={to} className="input" />
-        </FilterField>
-        <FilterField label="Tipo">
-          <select name="kind" defaultValue={kind ?? ""} className="input">
-            <option value="">Todos</option>
-            {optionsOf(attendanceKindLabels).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-          </select>
-        </FilterField>
-        <FilterField label="Paciente ABA">
-          <select name="aba" defaultValue={abaParam === "1" || abaParam === "0" ? abaParam : ""} className="input">
-            <option value="">Todos</option>
-            <option value="1">Somente ABA</option>
-            <option value="0">Não ABA</option>
-          </select>
-        </FilterField>
-        <FilterField label="Situação">
-          <select name="status" defaultValue={status} className="input">
-            <option value="">Todas</option>
-            {optionsOf(engagementStatusLabels).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-          </select>
-        </FilterField>
+        <PeriodFilter from={from} to={to} />
+        <KindFilter value={filters.kind} />
+        <AbaFilter value={filters.aba} />
+        <StatusFilter
+          value={status}
+          options={[{ value: "", label: "Todas" }, ...optionsOf(engagementStatusLabels)]}
+        />
       </FilterBar>
 
       {items.length === 0 ? (
@@ -197,7 +151,7 @@ export default async function EngagementsPage({
       )}
       <Pagination
         page={page} pageSize={PAGE_SIZE} total={total} basePath="/lancamentos"
-        params={{ status, patient: patientQ, professional: professionalQ, specialtyId, kind: kind ?? "", aba: abaParam === "1" || abaParam === "0" ? abaParam : "", from, to }}
+        params={{ status, patientId: filters.patientId, professionalId: own ? "" : filters.professionalId, specialtyId: filters.specialtyId, kind: filters.kind, aba: filters.aba, from, to }}
       />
     </>
   );

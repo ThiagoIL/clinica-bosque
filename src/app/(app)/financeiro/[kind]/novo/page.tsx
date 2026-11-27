@@ -4,7 +4,16 @@ import { getFinanceOptions, kindFromSlug } from "@/lib/finance";
 import { optionsOf, paymentMethodLabels } from "@/lib/labels";
 import { todayString } from "@/lib/dates";
 import {
-  ActionForm, AsyncSearchSelectField, CheckboxField, FormActions, FormGrid, SelectField, SubmitButton, TextField, TextareaField,
+  ActionForm,
+  AsyncSearchSelectField,
+  CheckboxField,
+  FormActions,
+  FormGrid,
+  SearchSelectField,
+  SelectField,
+  SubmitButton,
+  TextField,
+  TextareaField,
 } from "@/components/ui/form-kit";
 import { Card, LinkButton, PageHeader } from "@/components/ui/primitives";
 import { createEntry } from "../../actions";
@@ -45,7 +54,7 @@ export default async function NewEntryPage({ params }: { params: Promise<{ kind:
             {income ? (
               <AsyncSearchSelectField name="patientId" label="Paciente" endpoint="/api/busca/pacientes" />
             ) : (
-              <SelectField
+              <SearchSelectField
                 name="professionalId" label="Favorecido (profissional ou fornecedor)"
                 options={parties.map((p) => ({ value: p.id, label: p.name }))}
               />

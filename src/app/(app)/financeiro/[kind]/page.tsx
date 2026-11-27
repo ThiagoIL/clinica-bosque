@@ -1,7 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Plus } from "lucide-react";
-import { AsyncSearchSelect } from "@/components/async-search-select";
 import type { Prisma } from "@/generated/prisma/client";
 import { db } from "@/lib/db";
 import { dateOnly, formatDate, isDateString, todayString } from "@/lib/dates";
@@ -11,6 +10,7 @@ import { kindFromSlug } from "@/lib/finance";
 import {
   Badge, EmptyState, FilterBar, FilterField, LinkButton, PageHeader, Pagination, Stat, param,
 } from "@/components/ui/primitives";
+import { PatientFilter, PeriodFilter, ProfessionalFilter, StatusFilter } from "@/components/filter-fields";
 
 const PAGE_SIZE = 25;
 
@@ -105,39 +105,28 @@ export default async function EntriesPage({
       </div>
 
       <FilterBar action={`/financeiro/${slug}`}>
-        <FilterField label="Situação">
-          <select name="status" defaultValue={status} className="input">
-            <option value="open">Em aberto</option>
-            <option value="overdue">Vencidas</option>
-            <option value="paid">{income ? "Recebidas" : "Pagas"}</option>
-            <option value="canceled">Canceladas</option>
-            <option value="all">Todas</option>
-          </select>
-        </FilterField>
-        <FilterField label="Vencimento de">
-          <input type="date" name="from" defaultValue={from} className="input" />
-        </FilterField>
-        <FilterField label="até">
-          <input type="date" name="to" defaultValue={to} className="input" />
-        </FilterField>
-        <FilterField label={income ? "Paciente" : "Favorecido (profissional ou fornecedor)"}>
-          {income ? (
-            <AsyncSearchSelect
-              name="party" endpoint="/api/busca/pacientes" extraParams={{ inactive: "1" }} emptyLabel="Todos"
-              initial={partyFilter ? { value: partyFilter.id, label: partyFilter.name } : null}
-            />
-          ) : (
-            <select name="party" defaultValue={partyId} className="input">
-              <option value="">Todos</option>
-              {parties.map((p) => (
-                <option key={p.id} value={p.id}>{p.name}</option>
-              ))}
-            </select>
-          )}
-        </FilterField>
+        {income ? (
+          <PatientFilter name="party" initial={partyFilter ? { value: partyFilter.id, label: partyFilter.name } : null} />
+        ) : (
+          <ProfessionalFilter
+            name="party" label="Favorecido (profissional ou fornecedor)" defaultValue={partyId}
+            options={parties.map((p) => ({ value: p.id, label: p.name }))}
+          />
+        )}
         <FilterField label="Descrição" className="min-w-48 flex-1">
           <input name="q" defaultValue={q} className="input" placeholder="Buscar…" />
         </FilterField>
+        <PeriodFilter from={from} to={to} />
+        <StatusFilter
+          value={status}
+          options={[
+            { value: "open", label: "Em aberto" },
+            { value: "overdue", label: "Vencidas" },
+            { value: "paid", label: income ? "Recebidas" : "Pagas" },
+            { value: "canceled", label: "Canceladas" },
+            { value: "all", label: "Todas" },
+          ]}
+        />
       </FilterBar>
 
       {entries.length === 0 ? (

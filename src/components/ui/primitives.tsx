@@ -175,13 +175,24 @@ export function Pagination({
   );
 }
 
-export function FilterBar({ children, action }: { children: ReactNode; action: string }) {
+/**
+ * Barra de filtros padrão (formulário GET): campos, "Filtrar" e "Limpar", iguais em todas as telas.
+ * `embedded` tira o cartão (quando a barra já está dentro de outro, como na agenda); `clearHref` é para onde o
+ * "Limpar" volta (padrão: a própria tela); `aside` são atalhos à direita (ex.: "Hoje", "Próximos 7 dias").
+ */
+export function FilterBar({
+  children, action, embedded, clearHref, aside,
+}: { children: ReactNode; action: string; embedded?: boolean; clearHref?: string; aside?: ReactNode }) {
   return (
     <FiltersToggle>
-      <form action={action} method="get" className="filter-form card mb-4 flex flex-wrap items-end gap-3 p-4">
+      <form
+        action={action} method="get"
+        className={clsx("filter-form flex flex-wrap items-end gap-3", !embedded && "card mb-4 p-4")}
+      >
         {children}
         <button type="submit" className="btn btn-primary">Filtrar</button>
-        <Link href={action} className="btn btn-ghost">Limpar</Link>
+        <Link href={clearHref ?? action} className="btn btn-ghost">Limpar</Link>
+        {aside && <div className="ml-auto flex flex-wrap items-center gap-2">{aside}</div>}
       </form>
     </FiltersToggle>
   );
