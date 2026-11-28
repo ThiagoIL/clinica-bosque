@@ -59,7 +59,7 @@ function Sheet({ children, landscape }: { children: ReactNode; landscape: boolea
       </thead>
       <tfoot>
         <tr>
-          <td className="pt-6 text-center font-serif text-[9.5pt] leading-tight">
+          <td className="pt-6 text-center font-['Times_New_Roman',Times,serif] text-[9.5pt] leading-tight">
             <p>{CLINIC_FOOTER.contact}</p>
             <p className="font-bold italic">{CLINIC_FOOTER.name}</p>
             {CLINIC_FOOTER.address.map((line) => <p key={line}>{line}</p>)}
@@ -111,7 +111,7 @@ const COLUMNS = [
 function Table({ data }: { data: TableData }) {
   const { patient } = data;
   return (
-    <div className="font-serif text-[11pt]">
+    <div className="font-['Times_New_Roman',Times,serif] text-[11pt]">
       <h1 className="mb-4 text-center text-[12pt] font-bold">Relação de atendimento</h1>
       <div className="mb-4 font-bold leading-snug">
         <p>PACIENTE: {patient.name}</p>

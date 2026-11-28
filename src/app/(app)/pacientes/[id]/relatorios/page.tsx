@@ -46,7 +46,7 @@ export default async function PatientReportsPage({
       <div className="grid gap-6 xl:grid-cols-2">
         <Card
           title="Declaração de comparecimento"
-          description="Sessões com o paciente presente. Marque as datas que entram na declaração."
+          description="Sessões com o paciente presente. Desmarque na lista as datas que não entram na declaração."
         >
           <form action={base} method="get" className="mb-4 flex flex-wrap items-end gap-3">
             <PeriodFilter from={decl.from} to={decl.to} fromName="d_from" toName="d_to" />
@@ -61,6 +61,10 @@ export default async function PatientReportsPage({
           ) : (
             <form method="get" action={printUrl} target="_blank" className="space-y-4">
               <input type="hidden" name="tipo" value="declaracao" />
+              <FilterField label="Sessão de (aparece no texto da declaração)">
+                <input name="atendimento" defaultValue={defaultKindText(sessions)} maxLength={120} className="input" />
+              </FilterField>
+              <ReportButtons wordUrl={wordUrl} />
               <ul className="max-h-80 divide-y divide-line overflow-y-auto rounded-lg border border-line">
                 {sessions.map((s) => {
                   const date = localParts(s.startsAt).date;
@@ -80,10 +84,6 @@ export default async function PatientReportsPage({
                   );
                 })}
               </ul>
-              <FilterField label="Sessão de (aparece no texto da declaração)">
-                <input name="atendimento" defaultValue={defaultKindText(sessions)} maxLength={120} className="input" />
-              </FilterField>
-              <ReportButtons wordUrl={wordUrl} />
             </form>
           )}
         </Card>
