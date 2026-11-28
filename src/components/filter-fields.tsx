@@ -22,13 +22,13 @@ export function PatientFilter({
   );
 }
 
-/** Profissional (ou favorecido): lista com pesquisa por digitação. */
+/** Profissional (ou favorecido): lista com pesquisa por digitação, a partir de 2 letras. */
 export function ProfessionalFilter({
   options, defaultValue, name = "professionalId", label = "Profissional",
 }: { options: SearchOption[]; defaultValue: string; name?: string; label?: string }) {
   return (
     <FilterField label={label} className="min-w-56">
-      <SearchSelect name={name} defaultValue={defaultValue} emptyLabel="Todos (digite o nome)" options={options} />
+      <SearchSelect name={name} defaultValue={defaultValue} emptyLabel="Todos (digite o nome)" options={options} minChars={2} />
     </FilterField>
   );
 }

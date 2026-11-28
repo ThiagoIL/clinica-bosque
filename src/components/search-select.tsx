@@ -15,7 +15,7 @@ const normalize = (text: string) => text.normalize("NFD").replace(/[̀-ͯ]/g, ""
  */
 export function SearchSelect({
   name, options, value, defaultValue, onChange, placeholder = "Digite para buscar…", emptyLabel,
-  allowEmpty = true, disabled, invalid, id, maxItems = 50,
+  allowEmpty = true, disabled, invalid, id, maxItems = 50, minChars = 0,
 }: {
   name: string;
   options: SearchOption[];
@@ -32,6 +32,8 @@ export function SearchSelect({
   id?: string;
   /** Quantas opções aparecem de uma vez; o resto aparece ao refinar a pesquisa. */
   maxItems?: number;
+  /** Só lista as opções depois de digitadas pelo menos estas letras (0 = lista ao abrir). */
+  minChars?: number;
 }) {
   const [inner, setInner] = useState(defaultValue ?? "");
   const current = value !== undefined ? value : inner;
@@ -47,7 +49,8 @@ export function SearchSelect({
     const tokens = normalize(query ?? "").split(/\s+/).filter(Boolean);
     return tokens.length === 0 ? indexed : indexed.filter(({ n }) => tokens.every((t) => n.includes(t)));
   }, [indexed, query]);
-  const shown = matches.slice(0, maxItems);
+  const tooShort = normalize(query ?? "").replace(/\s+/g, "").length < minChars;
+  const shown = tooShort ? [] : matches.slice(0, maxItems);
 
   useEffect(() => {
     listRef.current?.querySelector<HTMLElement>(`[data-index="${active}"]`)?.scrollIntoView({ block: "nearest" });
@@ -137,7 +140,11 @@ export function SearchSelect({
           role="listbox"
           className="absolute left-0 right-0 top-full z-30 mt-1 max-h-64 overflow-y-auto rounded-lg border border-line bg-surface py-1 text-sm shadow-lg"
         >
-          {shown.length === 0 && <li className="px-3 py-2 text-muted">Nada encontrado</li>}
+          {tooShort ? (
+            <li className="px-3 py-2 text-muted">Digite pelo menos {minChars} letras do nome.</li>
+          ) : (
+            shown.length === 0 && <li className="px-3 py-2 text-muted">Nada encontrado</li>
+          )}
           {shown.map(({ o }, i) => (
             <li
               key={o.value}
@@ -158,7 +165,7 @@ export function SearchSelect({
               {o.label}
             </li>
           ))}
-          {matches.length > shown.length && (
+          {!tooShort && matches.length > shown.length && (
             <li className="px-3 py-1.5 text-xs text-muted">
               Mostrando {shown.length} de {matches.length}. Digite mais para refinar.
             </li>
