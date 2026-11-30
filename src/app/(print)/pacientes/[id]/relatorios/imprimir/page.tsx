@@ -87,7 +87,7 @@ function Declaration({ data }: { data: DeclarationData }) {
           {patient.name}
           {patient.cpf && ` ${bearer(patient.sex)} do CPF nº ${patient.cpf}`}
         </strong>{" "}
-        esteve em atendimento para sessão de {data.sessionKind} {plural ? "nas seguintes datas:" : "na seguinte data."}
+        esteve em atendimento para {data.attendance} {plural ? "nas seguintes datas:" : "na seguinte data."}
       </p>
       <p className="mb-3">{data.dates.join(", ")}</p>
       <p className="text-justify">Por ser verdade, firmamos a presente declaração para os fins que se fizerem necessários.</p>

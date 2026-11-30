@@ -60,6 +60,7 @@ async function loadPatient(patientId: string): Promise<ReportPatient | null> {
 const sessionInclude = {
   professional: { select: { name: true, specialty: { select: { name: true } } } },
   service: { select: { name: true } },
+  engagement: { select: { aba: true } },
 } satisfies Prisma.AppointmentInclude;
 type Session = Prisma.AppointmentGetPayload<{ include: typeof sessionInclude }>;
 
@@ -71,30 +72,70 @@ async function scopeWhere(userId: string): Promise<Prisma.AppointmentWhereInput>
   return own ? { professionalId: own } : {};
 }
 
+/** Filtros dos relatórios: por profissional e por sessão (o tipo: especialidade ou serviço). Vazio = todos. */
+export type SessionFilter = { professionalId: string; kind: string };
+
+/** Lê o filtro da URL; `prefix` separa os da declaração ("d_") dos da tabela. */
+export function sessionFilter(sp: SearchParams, prefix = ""): SessionFilter {
+  return { professionalId: one(sp[`${prefix}profissionalId`]) ?? "", kind: one(sp[`${prefix}sessao`])?.trim() ?? "" };
+}
+
+const matchesKind = (kind: string) => (a: Session) => !kind || sessionKind(a).toLocaleLowerCase("pt-BR") === kind.toLocaleLowerCase("pt-BR");
+
 /** Sessões com o paciente presente no período, para escolher na declaração. */
-export async function presentSessions(patientId: string, userId: string, from: string, to: string) {
-  return db.appointment.findMany({
+export async function presentSessions(patientId: string, userId: string, from: string, to: string, filter: SessionFilter) {
+  const sessions = await db.appointment.findMany({
     where: {
       patientId,
       status: "COMPLETED",
       startsAt: { gte: zoned(from, "00:00"), lt: zoned(addDays(to, 1), "00:00") },
+      ...(filter.professionalId ? { professionalId: filter.professionalId } : {}),
       ...(await scopeWhere(userId)),
     },
     orderBy: { startsAt: "asc" },
     include: sessionInclude,
   });
+  return sessions.filter(matchesKind(filter.kind));
+}
+
+/** Profissionais e sessões (tipos) que já atenderam o paciente, para as listas dos filtros. */
+export async function filterChoices(patientId: string, userId: string) {
+  const sessions = await db.appointment.findMany({
+    where: { patientId, ...(await scopeWhere(userId)) },
+    select: { professionalId: true, professional: { select: { name: true, specialty: { select: { name: true } } } }, service: { select: { name: true } } },
+  });
+  const professionals = new Map<string, string>();
+  const kinds = new Set<string>();
+  for (const s of sessions) {
+    professionals.set(s.professionalId, s.professional.name);
+    kinds.add(s.professional.specialty?.name ?? s.service?.name ?? "Atendimento");
+  }
+  const byName = (a: string, b: string) => a.localeCompare(b, "pt-BR");
+  return {
+    professionals: [...professionals].map(([value, label]) => ({ value, label })).sort((a, b) => byName(a.label, b.label)),
+    kinds: [...kinds].sort(byName),
+  };
 }
 
 /** Junta nomes distintos com vírgulas e "e": "Psicologia, Fonoaudiologia e ABA". */
-function joinNames(names: string[]) {
+export function joinNames(names: string[]) {
   const list = [...new Set(names)];
   return list.length <= 1 ? (list[0] ?? "") : `${list.slice(0, -1).join(", ")} e ${list[list.length - 1]}`;
 }
-export const defaultKindText = (sessions: Session[]) => joinNames(sessions.map(sessionKind));
+
+/**
+ * Como a sessão aparece no texto da declaração. Terapia ABA fica como sempre ("sessão de ABA");
+ * as demais mostram o serviço e o nome do profissional que atendeu ("Consulta médica com Dra. Helena Duarte").
+ */
+export function attendancePart(a: Session) {
+  return a.engagement?.aba ? `sessão de ${sessionKind(a)}` : `${a.service?.name ?? sessionKind(a)} com ${a.professional.name}`;
+}
+export const defaultAttendanceText = (sessions: Session[]) => joinNames(sessions.map(attendancePart));
 
 // ───────────────────────── dados de cada relatório ─────────────────────────
 
-export type DeclarationData = { kind: "declaracao"; patient: ReportPatient; dates: string[]; sessionKind: string };
+/** `attendance`: o trecho "…esteve em atendimento para {attendance} nas seguintes datas". */
+export type DeclarationData = { kind: "declaracao"; patient: ReportPatient; dates: string[]; attendance: string };
 export type TableData = {
   kind: "tabela";
   patient: ReportPatient;
@@ -128,22 +169,25 @@ export async function loadReport(patientId: string, userId: string, sp: SearchPa
       return { ok: false, status: 400, message: "Escolha pelo menos uma sessão com o paciente presente." };
     }
     const dates = [...new Set(sessions.map((s) => formatDate(localParts(s.startsAt).date)))];
-    const text = one(sp.atendimento)?.trim().slice(0, 120) || defaultKindText(sessions);
-    return { ok: true, data: { kind, patient, dates, sessionKind: text } };
+    const text = one(sp.atendimento)?.trim().slice(0, 240) || defaultAttendanceText(sessions);
+    return { ok: true, data: { kind, patient, dates, attendance: text } };
   }
 
   const { from, to } = reportPeriod(sp);
   const onlyPresent = one(sp.sessoes) === "presentes";
-  const sessions = await db.appointment.findMany({
+  const filter = sessionFilter(sp);
+  const found = await db.appointment.findMany({
     where: {
       patientId,
       startsAt: { gte: zoned(from, "00:00"), lt: zoned(addDays(to, 1), "00:00") },
       status: onlyPresent ? "COMPLETED" : { in: ["SCHEDULED", "CONFIRMED", "COMPLETED"] },
+      ...(filter.professionalId ? { professionalId: filter.professionalId } : {}),
       ...scope,
     },
     orderBy: { startsAt: "asc" },
     include: sessionInclude,
   });
+  const sessions = found.filter(matchesKind(filter.kind));
   const groups = new Map<string, { date: string; time: string }[]>();
   for (const s of sessions) {
     const label = sessionKind(s).toLocaleUpperCase("pt-BR");
@@ -222,7 +266,7 @@ function declarationBody(d: DeclarationData) {
     para(
       run("     Declaramos, para os devidos fins, que ", base) +
         run(who, bold) +
-        run(` esteve em atendimento para sessão de ${d.sessionKind} ${plural ? "nas seguintes datas:" : "na seguinte data."}`, base),
+        run(` esteve em atendimento para ${d.attendance} ${plural ? "nas seguintes datas:" : "na seguinte data."}`, base),
       base,
       { jc: "both" },
     ),

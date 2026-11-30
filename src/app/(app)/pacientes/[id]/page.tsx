@@ -17,6 +17,7 @@ import {
   ActionForm, ConfirmSubmit, FileField, FormActions, FormGrid, MaskedField, SelectField, SubmitButton, TextField,
   TextareaField,
 } from "@/components/ui/form-kit";
+import { ReportsMenu } from "@/components/reports-menu";
 import { PatientForm } from "../patient-form";
 import { AnamnesisForm } from "../anamnesis-form";
 import { PatientPhotoButton } from "../photo-button";
@@ -88,7 +89,7 @@ export default async function PatientPage({
             {!patient.active && <Badge>Inativo</Badge>}
             {canLaunch && <LinkButton href={`/lancamentos/novo?patientId=${patient.id}`}>Novo lançamento</LinkButton>}
             {canAgenda && <LinkButton href={`/agenda?patientId=${patient.id}`} variant="outline">Ver agenda</LinkButton>}
-            <LinkButton href={`/pacientes/${patient.id}/relatorios`} variant="outline">Relatórios</LinkButton>
+            <ReportsMenu patientId={patient.id} />
           </>
         }
       />
