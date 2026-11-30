@@ -61,43 +61,29 @@ function WhatsappIcon({ className }: { className?: string }) {
   );
 }
 
-const WHATSAPP_APP_KEY = "whatsapp-app-falhas";
-/** Depois de 2 tentativas seguidas sem o aplicativo abrir, o computador é tratado como "sem aplicativo" por 7 dias. */
-const APP_RETRY_MS = 7 * 24 * 60 * 60 * 1000;
-
-function readAppFailures(): { count: number; at: number } {
-  try {
-    const value = JSON.parse(localStorage.getItem(WHATSAPP_APP_KEY) ?? "null");
-    if (value && typeof value.count === "number" && typeof value.at === "number") return value;
-  } catch {}
-  return { count: 0, at: 0 };
-}
-
-function writeAppFailures(value: { count: number; at: number } | null) {
-  try {
-    if (value) localStorage.setItem(WHATSAPP_APP_KEY, JSON.stringify(value));
-    else localStorage.removeItem(WHATSAPP_APP_KEY);
-  } catch {}
-}
-
 /**
- * Abre o WhatsApp Web numa aba nova. Não dá para reaproveitar uma aba do WhatsApp Web já aberta: o WhatsApp Web envia
- * `Cross-Origin-Opener-Policy: same-origin-allow-popups`, então o navegador corta a ligação entre esta página e a aba
- * dele assim que ela carrega (nem pelo nome da aba, nem por `window.open`, nem pelo `closed`). Só o aplicativo do WhatsApp
- * no computador (`whatsapp://`) recebe cada link na janela que já está aberta.
+ * Abre o WhatsApp Web na aba "whatsapp-clinica": se o navegador ainda enxerga essa aba, ela é reaproveitada; senão abre
+ * uma aba nova. Atenção: o WhatsApp Web envia `Cross-Origin-Opener-Policy: same-origin-allow-popups`, então, depois que
+ * ele carrega, o navegador corta a ligação com este sistema e normalmente abre outra aba a cada envio (limitação do
+ * navegador, não do sistema).
  */
 function openWhatsappWeb(url: string) {
-  window.open(url, "_blank", "noopener");
+  const win = window.open(url, "whatsapp-clinica");
+  if (!win) {
+    window.open(url, "_blank", "noopener"); // bloqueio de pop-up: tenta de novo da forma mais simples
+    return;
+  }
+  try {
+    win.opener = null; // o WhatsApp não precisa enxergar esta página
+  } catch {}
+  win.focus();
 }
 
 /**
  * Rodapé do card: escolha do modelo de mensagem (Cadastros > Mensagens do WhatsApp) e o botão que abre a conversa
- * com o paciente.
- *  - celular: abre o aplicativo;
- *  - computador: tenta o aplicativo do WhatsApp (`whatsapp://`, que abre a conversa na janela já aberta) e, se o
- *    navegador não entregar o link a nenhum aplicativo (a janela continua em primeiro plano), abre o WhatsApp Web numa
- *    aba nova. Depois de 2 falhas seguidas, passa direto ao WhatsApp Web (sem a espera) e volta a tentar o aplicativo
- *    depois de 7 dias.
+ * com o paciente, com o texto pronto.
+ *  - computador: WhatsApp Web (o aplicativo do WhatsApp não é usado);
+ *  - celular: abre o aplicativo (o WhatsApp Web não funciona no celular).
  */
 function WhatsappSend({ whatsapp, phone }: { whatsapp: AgendaItemInfo["whatsapp"]; phone: boolean }) {
   const { templates, defaultId } = useWhatsappTemplates();
@@ -105,35 +91,12 @@ function WhatsappSend({ whatsapp, phone }: { whatsapp: AgendaItemInfo["whatsapp"
   const current = templates.find((t) => t.id === (chosen ?? defaultId)) ?? templates[0] ?? null;
 
   const text = whatsapp ? renderTemplate(current?.body ?? DEFAULT_TEMPLATE_BODY, whatsapp.vars) : "";
-  const appUrl = whatsapp ? whatsappLink(whatsapp.number, text, true) : "";
-  const webUrl = whatsapp ? whatsappLink(whatsapp.number, text, false) : "";
+  const url = whatsapp ? whatsappLink(whatsapp.number, text, phone) : "";
 
   function onSend(e: React.MouseEvent<HTMLAnchorElement>) {
     if (phone) return; // o link do aplicativo segue normalmente
     e.preventDefault();
-    const failures = readAppFailures();
-    if (failures.count >= 2 && Date.now() - failures.at < APP_RETRY_MS) {
-      openWhatsappWeb(webUrl);
-      return;
-    }
-    // entrega o link ao aplicativo e vê se a janela perdeu o foco (o aplicativo abriu) em até 2,5 s
-    let left = false;
-    const mark = () => {
-      left = true;
-    };
-    window.addEventListener("blur", mark);
-    document.addEventListener("visibilitychange", mark);
-    window.location.href = appUrl;
-    window.setTimeout(() => {
-      window.removeEventListener("blur", mark);
-      document.removeEventListener("visibilitychange", mark);
-      if (left) {
-        writeAppFailures(null);
-        return;
-      }
-      writeAppFailures({ count: failures.count + 1, at: Date.now() });
-      openWhatsappWeb(webUrl);
-    }, 2500);
+    openWhatsappWeb(url);
   }
 
   return (
@@ -154,7 +117,7 @@ function WhatsappSend({ whatsapp, phone }: { whatsapp: AgendaItemInfo["whatsapp"
             <span className="flex-1 text-right text-xs text-muted">{current?.name ?? "Enviar a consulta ao paciente"}</span>
           )}
           <a
-            href={appUrl}
+            href={url}
             onClick={onSend}
             title="Enviar pelo WhatsApp"
             aria-label="Enviar a mensagem ao paciente pelo WhatsApp"
