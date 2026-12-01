@@ -36,6 +36,55 @@ export default async function MessageTemplatesPage({
 
       <SearchBar action="/mensagens" q={q} placeholder="Buscar modelo de mensagem…" hidden={editId !== undefined} />
 
+      {editId === undefined && (
+        <details className="card group mb-6">
+          <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-5 py-3.5">
+            <span>
+              <span className="block text-sm font-semibold">Extensão do navegador: WhatsApp na mesma aba</span>
+              <span className="block text-xs text-muted">
+                Sem ela, cada envio abre uma aba nova do WhatsApp Web. Com ela, o botão usa a aba que já está aberta.
+              </span>
+            </span>
+            <span className="text-xs text-brand-700 group-open:hidden">Ver como instalar</span>
+          </summary>
+          <div className="space-y-3 border-t border-line px-5 py-4 text-sm">
+            <p className="text-xs text-muted">
+              Instale uma vez em cada computador que envia as mensagens (Google Chrome ou Microsoft Edge).
+            </p>
+            <ol className="list-decimal space-y-2 pl-5">
+              <li>
+                Baixe o arquivo:{" "}
+                <a href="/extensao-whatsapp" className="btn btn-outline btn-sm" download>Baixar a extensão (.zip)</a>
+              </li>
+              <li>
+                Extraia o .zip (botão direito → <strong>Extrair tudo</strong>) em uma pasta que você não vai apagar, como Documentos.
+                O Chrome usa a pasta direto dali.
+              </li>
+              <li>
+                No navegador, abra <code className="rounded bg-black/5 px-1">chrome://extensions</code> (no Edge:{" "}
+                <code className="rounded bg-black/5 px-1">edge://extensions</code>) e ligue o <strong>Modo do desenvolvedor</strong>.
+              </li>
+              <li>
+                Clique em <strong>Carregar sem compactação</strong> e escolha a pasta <strong>extensao-whatsapp</strong>.
+              </li>
+              <li>
+                Com esta aba do sistema à frente, clique no ícone da extensão (use o quebra-cabeça para fixá-la) e em{" "}
+                <strong>Usar neste site</strong>. Aceite o pedido de permissão.
+              </li>
+              <li>
+                Deixe o <strong>WhatsApp Web aberto e conectado</strong> em uma aba. Pronto: o botão do WhatsApp da agenda
+                passa a levar essa aba para a conversa do paciente, sem abrir outra.
+              </li>
+            </ol>
+            <p className="text-xs text-muted">
+              A conversa nova recarrega o WhatsApp Web por alguns segundos, e a aba do WhatsApp vem para a frente: volte à
+              aba do sistema para o próximo paciente. O Chrome pode avisar sobre extensões do modo desenvolvedor ao abrir;
+              é só dispensar. A extensão só troca o endereço da aba do WhatsApp Web e não lê suas conversas.
+            </p>
+          </div>
+        </details>
+      )}
+
       {editId !== undefined && (
         <Card title={editing ? `Editar ${editing.name}` : "Novo modelo"} className="mb-6">
           <ActionForm key={editing?.id ?? "new"} action={saveMessageTemplate}>

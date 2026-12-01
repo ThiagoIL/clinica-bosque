@@ -1,0 +1,12 @@
+{
+  "manifest_version": 3,
+  "name": "Clínica Bosque — WhatsApp na mesma aba",
+  "version": "1.0.0",
+  "description": "Faz o botão do WhatsApp do sistema da clínica abrir a conversa na aba do WhatsApp Web que já está aberta, em vez de abrir uma aba nova.",
+  "minimum_chrome_version": "102",
+  "permissions": ["activeTab", "scripting", "storage"],
+  "host_permissions": ["https://web.whatsapp.com/*"],
+  "optional_host_permissions": ["https://*/*", "http://localhost/*", "http://127.0.0.1/*"],
+  "background": { "service_worker": "background.js" },
+  "action": { "default_popup": "popup.html", "default_title": "WhatsApp da Clínica" }
+}

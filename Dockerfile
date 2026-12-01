@@ -34,6 +34,8 @@ COPY --chown=app:app package.json next.config.mjs prisma.config.mjs ./
 COPY --chown=app:app prisma ./prisma
 # modelos em Word dos relatórios do paciente (lidos em tempo de execução)
 COPY --chown=app:app templates ./templates
+# extensão do navegador (WhatsApp na mesma aba), baixada pelo sistema em um .zip
+COPY --chown=app:app extensao-whatsapp ./extensao-whatsapp
 COPY --chown=app:app docker-entrypoint.sh ./docker-entrypoint.sh
 RUN chmod +x docker-entrypoint.sh
 

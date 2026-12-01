@@ -62,12 +62,35 @@ function WhatsappIcon({ className }: { className?: string }) {
 }
 
 /**
- * Abre o WhatsApp Web na aba "whatsapp-clinica": se o navegador ainda enxerga essa aba, ela é reaproveitada; senão abre
- * uma aba nova. Atenção: o WhatsApp Web envia `Cross-Origin-Opener-Policy: same-origin-allow-popups`, então, depois que
- * ele carrega, o navegador corta a ligação com este sistema e normalmente abre outra aba a cada envio (limitação do
- * navegador, não do sistema).
+ * Pede à extensão "WhatsApp da Clínica" (pasta extensao-whatsapp) que leve a aba do WhatsApp Web que já está aberta para
+ * a conversa. A extensão avisa que está ativa neste site marcando a página; sem ela (ou se ela não responder em 2 s),
+ * devolve false e o sistema abre o WhatsApp Web do jeito normal.
  */
-function openWhatsappWeb(url: string) {
+function viaExtension(url: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const id = Math.random().toString(36).slice(2);
+    const finish = (ok: boolean) => {
+      window.removeEventListener("message", onMessage);
+      window.clearTimeout(timer);
+      resolve(ok);
+    };
+    const onMessage = (e: MessageEvent) => {
+      if (e.source === window && e.data?.tipo === "clinica-whatsapp:resultado" && e.data.id === id) finish(!!e.data.ok);
+    };
+    const timer = window.setTimeout(() => finish(false), 2000);
+    window.addEventListener("message", onMessage);
+    window.postMessage({ tipo: "clinica-whatsapp:abrir", id, url }, window.location.origin);
+  });
+}
+
+/**
+ * Abre o WhatsApp Web. Com a extensão instalada, usa a aba que já está aberta. Sem ela, abre na aba "whatsapp-clinica"
+ * (reaproveitada se o navegador ainda enxergar a aba; mas o WhatsApp Web envia `Cross-Origin-Opener-Policy:
+ * same-origin-allow-popups`, então o navegador corta a ligação com este sistema e normalmente sai uma aba nova a cada
+ * envio, limitação do navegador, não do sistema).
+ */
+async function openWhatsappWeb(url: string) {
+  if (document.documentElement.dataset.whatsappExtensao && (await viaExtension(url))) return;
   const win = window.open(url, "whatsapp-clinica");
   if (!win) {
     window.open(url, "_blank", "noopener"); // bloqueio de pop-up: tenta de novo da forma mais simples
