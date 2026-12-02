@@ -224,3 +224,75 @@ export async function moveAppointment(_: FormState, formData: FormData): Promise
     return { success: count > 1 ? `${count} atendimentos atualizados.` : "Atendimento atualizado." };
   });
 }
+
+const deleteAppointmentSchema = z.object({ id: selectId("o atendimento") });
+
+/**
+ * Lixeira do card na agenda: exclui SÓ o atendimento escolhido; os demais do lançamento continuam.
+ *  - cobrança por sessão: a cobrança em aberto daquele atendimento sai junto e o total do lançamento diminui;
+ *  - pacote ou parcelado: as cobranças ficam como estão (ajuste em Contas a receber, se precisar);
+ *  - se era o único atendimento, o lançamento é excluído junto.
+ * Não exclui quando há cobrança paga ou evolução no prontuário: nesses casos o atendimento deve ser cancelado.
+ */
+export async function deleteAppointment(_: FormState, formData: FormData): Promise<FormState> {
+  const parsed = parseForm(deleteAppointmentSchema, formData);
+  if (parsed.state) return parsed.state;
+  const { id } = parsed.data;
+
+  return runAction("LANCAMENTOS", formData, async (user) => {
+    const message = await db.$transaction(async (tx) => {
+      const a = await tx.appointment.findUnique({
+        where: { id },
+        include: { engagement: true, entries: { select: { status: true } }, evolution: { select: { id: true } } },
+      });
+      if (!a) throw new UserError("Atendimento não encontrado.");
+      await assertOwnProfessional(user.id, a.professionalId);
+      if (a.evolution) {
+        throw new UserError(
+          "Este atendimento tem evolução registrada no prontuário e não pode ser excluído. Marque a situação (cancelado ou ausente) para manter o histórico.",
+        );
+      }
+      if (a.entries.some((x) => x.status === "PAID")) {
+        throw new UserError(
+          "Este atendimento tem cobrança paga e não pode ser excluído. Marque como cancelado: o pagamento continua no financeiro.",
+        );
+      }
+
+      const e = a.engagement;
+      const others = e ? await tx.appointment.count({ where: { engagementId: e.id, id: { not: id } } }) : 0;
+      // era o único atendimento: o lançamento sem sessões não faz sentido e sai junto
+      if (e && others === 0) {
+        if ((await tx.financialEntry.count({ where: { engagementId: e.id, status: "PAID" } })) > 0) {
+          throw new UserError(
+            "Este é o único atendimento do lançamento, que tem cobrança paga. Cancele o lançamento para manter o histórico.",
+          );
+        }
+        await tx.financialEntry.deleteMany({ where: { engagementId: e.id } });
+        await tx.appointment.delete({ where: { id } });
+        await tx.engagement.delete({ where: { id: e.id } });
+        return "Atendimento e lançamento excluídos.";
+      }
+
+      await tx.financialEntry.deleteMany({ where: { appointmentId: id } });
+      await tx.appointment.delete({ where: { id } });
+      if (e) {
+        // as sessões seguintes sobem uma posição, para a numeração continuar de 1 até a quantidade
+        if (a.sequence) {
+          await tx.appointment.updateMany({
+            where: { engagementId: e.id, sequence: { gt: a.sequence } },
+            data: { sequence: { decrement: 1 } },
+          });
+        }
+        const quantity = Math.max(1, e.quantity - 1);
+        let money = {};
+        if (e.billingMode === "PER_SESSION") {
+          const totalCents = Math.max(0, e.totalCents - a.priceCents);
+          money = { totalCents, discountCents: Math.max(0, quantity * e.unitPriceCents - totalCents) };
+        }
+        await tx.engagement.update({ where: { id: e.id }, data: { quantity, ...money } });
+      }
+      return "Atendimento excluído.";
+    });
+    return { success: message };
+  });
+}

@@ -6,8 +6,7 @@ import { Loader2, Pencil, Trash2, X } from "lucide-react";
 import type { AppointmentStatus, CancelParty } from "@/generated/prisma/enums";
 import { appointmentStatusLabel } from "@/lib/labels";
 import { formatDate, localParts, weekdayShort } from "@/lib/dates";
-import { moveAppointment } from "@/app/(app)/agenda/actions";
-import { deleteEngagement } from "@/app/(app)/lancamentos/actions";
+import { deleteAppointment, moveAppointment } from "@/app/(app)/agenda/actions";
 import { DEFAULT_TEMPLATE_BODY, isTouchPhone, renderTemplate, whatsappLink, type MessageVars } from "@/lib/whatsapp";
 import { useWhatsappTemplates } from "@/components/whatsapp-templates";
 import { AbaBadge } from "@/components/aba-badge";
@@ -28,8 +27,8 @@ export type AgendaItemInfo = {
   canceledBy: CancelParty | null;
   startsAt: Date;
   endsAt: Date;
-  engagement: { id: string; number: number; canceled: boolean } | null;
-  /** Pode editar/excluir o lançamento deste atendimento (lápis e lixeira do card). */
+  engagement: { id: string; number: number; canceled: boolean; sessions: number } | null;
+  /** Pode editar o lançamento (lápis) e excluir este atendimento (lixeira do card). */
   canEditEngagement: boolean;
   /** Pode arrastar/esticar: atendimento em aberto e usuário com permissão de alterar a agenda. */
   canMove: boolean;
@@ -206,19 +205,23 @@ function describeChange(origin: { date: string; time: string; duration: number }
   return parts.join(" · ");
 }
 
-/** Lixeira do card: exclui o lançamento inteiro (todos os atendimentos e cobranças), depois de confirmar. */
-function EngagementDelete({ engagement, patientName }: { engagement: { id: string; number: number }; patientName: string }) {
+/** Lixeira do card: exclui só o atendimento escolhido (os outros do lançamento continuam), depois de confirmar. */
+function AppointmentDelete({ id, patientName, when, only }: { id: string; patientName: string; when: string; only: boolean }) {
   const [pending, startTransition] = useTransition();
 
   function onClick() {
     const ok = window.confirm(
-      `Excluir o lançamento #${engagement.number} de ${patientName}?\n\nTodos os atendimentos e as cobranças dele serão removidos e não dá para desfazer. Para manter o histórico, use “Cancelar lançamento” na tela do lançamento.`,
+      `Excluir o atendimento de ${patientName} em ${when}?\n\n` +
+        (only
+          ? "É o único atendimento do lançamento: o lançamento e a cobrança em aberto serão excluídos junto."
+          : "Só este atendimento será excluído; os outros do lançamento continuam.") +
+        " Não dá para desfazer.",
     );
     if (!ok) return;
     const data = new FormData();
-    data.set("id", engagement.id);
+    data.set("id", id);
     startTransition(async () => {
-      const result = await deleteEngagement({}, data);
+      const result = await deleteAppointment({}, data);
       if (result?.error) window.alert(result.error);
     });
   }
@@ -228,8 +231,8 @@ function EngagementDelete({ engagement, patientName }: { engagement: { id: strin
       type="button"
       onClick={onClick}
       disabled={pending}
-      title="Excluir o lançamento"
-      aria-label="Excluir o lançamento"
+      title="Excluir só este atendimento"
+      aria-label="Excluir só este atendimento"
       className="rounded p-1.5 text-muted hover:bg-red-50 hover:text-red-600 disabled:opacity-50"
     >
       {pending ? <Loader2 className="size-4 animate-spin" /> : <Trash2 className="size-4" />}
@@ -531,7 +534,7 @@ export function AgendaItem({
                           <Pencil className="size-4" />
                         </Link>
                       )}
-                      <EngagementDelete engagement={info.engagement} patientName={info.patientName} />
+                      <AppointmentDelete id={info.id} patientName={info.patientName} when={info.when} only={info.engagement.sessions <= 1} />
                     </>
                   )}
                   <button

@@ -147,7 +147,7 @@ export default async function AgendaPage({
     status: a.status,
     canceledBy: a.canceledBy,
     startsAt: a.startsAt,
-    engagement: a.engagement ? { id: a.engagement.id, number: a.engagement.number, canceled: a.engagement.status === "CANCELED" } : null,
+    engagement: a.engagement ? { id: a.engagement.id, number: a.engagement.number, canceled: a.engagement.status === "CANCELED", sessions: a.engagement.quantity } : null,
     canEditEngagement: canLaunch && !!a.engagement,
     aba: !!a.engagement?.aba,
     endsAt: a.endsAt,
