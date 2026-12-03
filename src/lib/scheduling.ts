@@ -1,55 +1,80 @@
 import "server-only";
 import type { Prisma } from "@/generated/prisma/client";
-import { formatDateTime } from "@/lib/dates";
+import { formatDate, formatTime, localParts } from "@/lib/dates";
+import { NeedsConfirmation, UserError } from "@/lib/form";
 
 export type Slot = { startsAt: Date; endsAt: Date };
 
 type Db = Prisma.TransactionClient;
 
-export type Conflict = {
-  slot: Slot;
-  withName: string;
-};
+const MAX_LINES = 8;
 
-/**
- * Procura atendimentos (não cancelados) do MESMO PACIENTE que se sobrepõem aos horários informados:
- * o paciente não pode estar em dois atendimentos ao mesmo tempo.
- *
- * O profissional, ao contrário, pode ter vários atendimentos no mesmo horário (atendimento em grupo,
- * encaixe, sala compartilhada), por isso não há verificação de conflito por profissional.
- */
-export async function findConflicts(
-  db: Db,
-  args: { patientId: string; slots: Slot[]; excludeAppointmentIds?: string[] },
-): Promise<Conflict[]> {
-  const { patientId, slots, excludeAppointmentIds = [] } = args;
-  if (slots.length === 0) return [];
+const when = (a: Slot) => `${formatDate(localParts(a.startsAt).date)} ${formatTime(a.startsAt)}–${formatTime(a.endsAt)}`;
 
-  const existing = await db.appointment.findMany({
-    where: {
-      patientId,
-      status: { not: "CANCELED" },
-      ...(excludeAppointmentIds.length ? { id: { notIn: excludeAppointmentIds } } : {}),
-      OR: slots.map((s) => ({ startsAt: { lt: s.endsAt }, endsAt: { gt: s.startsAt } })),
-    },
-    include: { professional: { select: { name: true } } },
-  });
-
-  const conflicts: Conflict[] = [];
-  for (const slot of slots) {
-    for (const a of existing) {
-      if (a.startsAt < slot.endsAt && a.endsAt > slot.startsAt) {
-        conflicts.push({ slot, withName: a.professional.name });
-      }
-    }
-  }
-  return conflicts;
+function limited(lines: string[]) {
+  return lines.length > MAX_LINES ? [...lines.slice(0, MAX_LINES), `… e mais ${lines.length - MAX_LINES}`] : lines;
 }
 
-export function describeConflicts(conflicts: Conflict[], names: { patient: string }): string {
-  const lines = conflicts
-    .slice(0, 5)
-    .map((c) => `${formatDateTime(c.slot.startsAt)} — ${names.patient} já tem atendimento com ${c.withName}`);
-  const more = conflicts.length > 5 ? ` (+${conflicts.length - 5} conflitos)` : "";
-  return `Conflito de horário: ${lines.join("; ")}${more}.`;
+const overlapping = (slots: Slot[]) => slots.map((s) => ({ startsAt: { lt: s.endsAt }, endsAt: { gt: s.startsAt } }));
+
+/**
+ * Confere se os horários podem ser marcados. Chamar dentro da transação que grava.
+ *  - **paciente** já em outro atendimento no horário: sempre recusa (ele não pode estar em dois lugares);
+ *  - **profissional** com um horário **bloqueado** ali: recusa;
+ *  - **profissional** já com outro atendimento no horário: pede confirmação ("marcar mesmo assim?"), pois ele pode
+ *    ter vários ao mesmo tempo (grupo, encaixe); depois de confirmado, a agenda mostra o aviso de conflito.
+ * `willBlock` avisa, na confirmação, que o horário ficará bloqueado para os próximos agendamentos.
+ */
+export async function checkSchedule(
+  db: Db,
+  args: {
+    patient: { id: string; name: string };
+    professional: { id: string; name: string };
+    slots: Slot[];
+    excludeAppointmentIds?: string[];
+    confirmed: boolean;
+    willBlock?: boolean;
+  },
+) {
+  const { patient, professional, slots, excludeAppointmentIds = [], confirmed, willBlock } = args;
+  if (slots.length === 0) return;
+  // dois usuários marcando o mesmo profissional ao mesmo tempo: um espera o outro terminar de gravar
+  await db.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${professional.id}))`;
+
+  const base = {
+    status: { not: "CANCELED" as const },
+    ...(excludeAppointmentIds.length ? { id: { notIn: excludeAppointmentIds } } : {}),
+    OR: overlapping(slots),
+  };
+
+  const samePatient = await db.appointment.findMany({
+    where: { ...base, patientId: patient.id },
+    orderBy: { startsAt: "asc" },
+    include: { professional: { select: { name: true } } },
+  });
+  if (samePatient.length) {
+    const lines = limited(samePatient.map((a) => `${when(a)} — ${patient.name} já tem atendimento com ${a.professional.name}`));
+    throw new UserError(`Conflito de horário do paciente: ${lines.join("; ")}.`);
+  }
+
+  const busy = await db.appointment.findMany({
+    where: { ...base, professionalId: professional.id },
+    orderBy: { startsAt: "asc" },
+    include: { patient: { select: { name: true } } },
+  });
+  const blocked = busy.filter((a) => a.exclusive);
+  if (blocked.length) {
+    const lines = limited(blocked.map((a) => `${when(a)} com ${a.patient.name}`));
+    throw new UserError(
+      `Horário bloqueado: ${professional.name} não aceita outro atendimento em ${lines.join("; ")}. ` +
+        "Escolha outro horário ou libere o bloqueio no card da agenda.",
+    );
+  }
+  if (busy.length && !confirmed) {
+    throw new NeedsConfirmation(
+      `${professional.name} já tem ${busy.length === 1 ? "um atendimento marcado" : `${busy.length} atendimentos marcados`} nesse horário.` +
+        (willBlock ? " O horário ficará bloqueado para novos agendamentos; o que já está marcado continua, com aviso de conflito." : ""),
+      limited(busy.map((a) => `${when(a)} — ${a.patient.name}`)),
+    );
+  }
 }

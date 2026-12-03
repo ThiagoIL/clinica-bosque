@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { headers } from "next/headers";
 import clsx from "clsx";
-import { ChevronLeft, ChevronRight, Plus } from "lucide-react";
+import { ChevronLeft, ChevronRight, Lock, Plus, TriangleAlert } from "lucide-react";
 import type { Prisma } from "@/generated/prisma/client";
 import { db } from "@/lib/db";
 import {
@@ -110,6 +110,30 @@ export default async function AgendaPage({
     }),
     patientOption(filters.patientId),
   ]);
+  // conflitos de horário: outros atendimentos do mesmo profissional por cima (busca sem os filtros da tela)
+  const professionalIds = [...new Set(items.map((i) => i.professionalId))];
+  const busy = professionalIds.length
+    ? await db.appointment.findMany({
+        where: { professionalId: { in: professionalIds }, status: { not: "CANCELED" }, startsAt: { lt: rangeEnd }, endsAt: { gt: rangeStart } },
+        orderBy: { startsAt: "asc" },
+        select: { id: true, professionalId: true, startsAt: true, endsAt: true, patient: { select: { name: true } } },
+      })
+    : [];
+  const busyByProfessional = new Map<string, typeof busy>();
+  for (const b of busy) {
+    const list = busyByProfessional.get(b.professionalId);
+    if (list) list.push(b);
+    else busyByProfessional.set(b.professionalId, [b]);
+  }
+  const conflicts = new Map<string, string[]>();
+  for (const a of items) {
+    if (a.status === "CANCELED") continue;
+    const over = (busyByProfessional.get(a.professionalId) ?? []).filter(
+      (b) => b.id !== a.id && b.startsAt < a.endsAt && b.endsAt > a.startsAt,
+    );
+    if (over.length) conflicts.set(a.id, over.map((b) => `${formatTime(b.startsAt)}–${formatTime(b.endsAt)} ${b.patient.name}`));
+  }
+
   const whatsappTemplates = {
     templates: templates.map(({ id, name, body }) => ({ id, name, body })),
     defaultId: templates[0]?.id ?? null,
@@ -151,6 +175,8 @@ export default async function AgendaPage({
     canEditEngagement: canLaunch && !!a.engagement,
     aba: !!a.engagement?.aba,
     endsAt: a.endsAt,
+    exclusive: a.exclusive,
+    conflicts: conflicts.get(a.id) ?? [],
     // arrastar/esticar só vale para atendimentos em aberto e para quem pode alterar a agenda
     canMove: canMoveAny && (a.status === "SCHEDULED" || a.status === "CONFIRMED"),
     // faz parte de uma repetição e ainda tem atendimentos depois deste
@@ -257,6 +283,12 @@ export default async function AgendaPage({
                 {appointmentStatusLabels[s]}
               </span>
             ))}
+          <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+            <TriangleAlert className="size-3.5 text-amber-600" /> Conflito de horário
+          </span>
+          <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+            <Lock className="size-3.5" /> Horário bloqueado
+          </span>
         </div>
       </div>
 
@@ -323,6 +355,7 @@ function MonthGrid({
                     >
                       <span className="size-1.5 shrink-0 rounded-full" style={{ background: appointmentColors[a.status] }} />
                       <span className="tabular-nums text-muted">{formatTime(a.startsAt)}</span>
+                      <SlotFlags conflict={!!toInfo(a).conflicts.length} blocked={a.exclusive} className="size-3" />
                       {a.engagement?.aba && <AbaIcon className="size-3 shrink-0 text-violet-700" />}
                       <span className="truncate">{a.patient.name}</span>
                     </AgendaItem>
@@ -342,6 +375,16 @@ function MonthGrid({
         })}
       </div>
     </div>
+  );
+}
+
+/** Marcas no card: triângulo = há outro atendimento do profissional no horário; cadeado = horário bloqueado. */
+function SlotFlags({ conflict, blocked, className }: { conflict: boolean; blocked: boolean; className: string }) {
+  return (
+    <>
+      {conflict && <TriangleAlert className={clsx(className, "shrink-0 text-amber-600")} aria-label="Conflito de horário" role="img" />}
+      {blocked && <Lock className={clsx(className, "shrink-0")} aria-label="Horário bloqueado" role="img" />}
+    </>
   );
 }
 
@@ -474,6 +517,7 @@ function TimeGrid({
                       title={`${a.patient.name} — ${a.professional.name} (${appointmentStatusLabel(a.status, a.canceledBy)})`}
                     >
                       <span className="flex items-center gap-1 font-semibold">
+                        <SlotFlags conflict={!!toInfo(a).conflicts.length} blocked={a.exclusive} className="size-3.5" />
                         {a.engagement?.aba && <AbaIcon className="size-3.5 shrink-0 text-violet-700" />}
                         <span className="truncate">{formatTime(a.startsAt)} {a.patient.name}</span>
                       </span>

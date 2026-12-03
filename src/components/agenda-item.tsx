@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, useTransition, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Loader2, Pencil, Trash2, X } from "lucide-react";
+import { Loader2, Lock, Pencil, Trash2, TriangleAlert, X } from "lucide-react";
 import type { AppointmentStatus, CancelParty } from "@/generated/prisma/enums";
 import { appointmentStatusLabel } from "@/lib/labels";
 import { formatDate, localParts, weekdayShort } from "@/lib/dates";
@@ -27,6 +27,10 @@ export type AgendaItemInfo = {
   canceledBy: CancelParty | null;
   startsAt: Date;
   endsAt: Date;
+  /** Horário bloqueado: não aceita outro atendimento do profissional. */
+  exclusive: boolean;
+  /** Outros atendimentos do mesmo profissional que se sobrepõem a este ("09:00–09:50 Fulano"). */
+  conflicts: string[];
   engagement: { id: string; number: number; canceled: boolean; sessions: number } | null;
   /** Pode editar o lançamento (lápis) e excluir este atendimento (lixeira do card). */
   canEditEngagement: boolean;
@@ -405,7 +409,17 @@ export function AgendaItem({
     data.set("duration", String(proposal.duration));
     data.set("scope", scope);
     startMove(async () => {
-      const result = await moveAppointment({}, data);
+      let result = await moveAppointment({}, data);
+      if (result?.confirm) {
+        const { message, details } = result.confirm;
+        if (!window.confirm(`Conflito de horário\n\n${message}\n${details.join("\n")}\n\nMarcar mesmo assim?`)) {
+          latest.current = null;
+          setPreview(null); // volta ao lugar de antes
+          return;
+        }
+        data.set("confirmOverlap", "1");
+        result = await moveAppointment({}, data);
+      }
       if (result?.error) {
         window.alert(result.error);
         latest.current = null;
@@ -554,6 +568,22 @@ export function AgendaItem({
                 {info.statusBy && <span className="ml-2 text-xs text-muted">por {info.statusBy}</span>}
               </div>
 
+              {info.conflicts.length > 0 && (
+                <div className="mt-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                  <p className="flex items-center gap-1.5 font-semibold">
+                    <TriangleAlert className="size-3.5 shrink-0" /> Conflito de horário de {info.professionalName}
+                  </p>
+                  <ul className="mt-1 max-h-24 space-y-0.5 overflow-y-auto">
+                    {info.conflicts.map((line, i) => <li key={i}>{line}</li>)}
+                  </ul>
+                </div>
+              )}
+              {info.exclusive && (
+                <p className="mt-2 flex items-center gap-1.5 text-xs font-medium text-ink">
+                  <Lock className="size-3.5 shrink-0" /> Horário bloqueado: não aceita outro atendimento deste profissional.
+                </p>
+              )}
+
               <div className="mt-3 flex flex-wrap items-center gap-2">
                 {info.canAttend && (
                   <LinkButton href={`/atendimento/${info.id}`} size="sm">
@@ -569,7 +599,7 @@ export function AgendaItem({
               </div>
 
               <div className="mt-3 border-t border-line pt-3">
-                <AppointmentActions appointment={{ id: info.id, status: info.status, startsAt: info.startsAt }} />
+                <AppointmentActions appointment={{ id: info.id, status: info.status, startsAt: info.startsAt, exclusive: info.exclusive }} />
               </div>
 
               <WhatsappSend whatsapp={info.whatsapp} phone={phone} />

@@ -4,11 +4,14 @@ import { z } from "zod";
 import { db } from "@/lib/db";
 import { runAction } from "@/lib/action";
 import { addDays, addMinutes, dateOnly, localParts, weekday, zoned } from "@/lib/dates";
-import { describeConflicts, findConflicts } from "@/lib/scheduling";
+import { checkSchedule } from "@/lib/scheduling";
 import { assertOwnProfessional } from "@/lib/scope";
 import {
   UserError, dateField, integer, optional, parseForm, requiredEnum, selectId, timeField, type FormState,
 } from "@/lib/form";
+
+/** O usuário já viu o aviso de conflito e mandou marcar mesmo assim. */
+const isConfirmed = (formData: FormData) => formData.get("confirmOverlap") === "1";
 
 const statusSchema = z.object({
   id: selectId("o atendimento"),
@@ -41,18 +44,16 @@ export async function setAppointmentStatus(_: FormState, formData: FormData): Pr
       if (!appointment) throw new UserError("Atendimento não encontrado.");
       await assertOwnProfessional(user.id, appointment.professionalId);
 
-      // Reabrir um atendimento cancelado volta a ocupar o horário: revalida conflitos.
+      // Reabrir um atendimento cancelado volta a ocupar o horário: confere de novo.
       if (appointment.status === "CANCELED" && status !== "CANCELED") {
-        const conflicts = await findConflicts(tx, {
-          patientId: appointment.patientId,
+        await checkSchedule(tx, {
+          patient: { id: appointment.patientId, name: appointment.patient.name },
+          professional: { id: appointment.professionalId, name: appointment.professional.name },
           slots: [{ startsAt: appointment.startsAt, endsAt: appointment.endsAt }],
           excludeAppointmentIds: [id],
+          confirmed: isConfirmed(formData),
+          willBlock: appointment.exclusive,
         });
-        if (conflicts.length) {
-          throw new UserError(
-            describeConflicts(conflicts, { patient: appointment.patient.name }),
-          );
-        }
       }
 
       await tx.appointment.update({
@@ -107,17 +108,16 @@ export async function rescheduleAppointment(_: FormState, formData: FormData): P
       const startsAt = zoned(date, time);
       const endsAt = addMinutes(startsAt, duration);
 
-      if (appointment.status !== "CANCELED") {
-        const conflicts = await findConflicts(tx, {
-          patientId: appointment.patientId,
+      const changed = startsAt.getTime() !== appointment.startsAt.getTime();
+      if (appointment.status !== "CANCELED" && changed) {
+        await checkSchedule(tx, {
+          patient: { id: appointment.patientId, name: appointment.patient.name },
+          professional: { id: appointment.professionalId, name: appointment.professional.name },
           slots: [{ startsAt, endsAt }],
           excludeAppointmentIds: [id],
+          confirmed: isConfirmed(formData),
+          willBlock: appointment.exclusive,
         });
-        if (conflicts.length) {
-          throw new UserError(
-            describeConflicts(conflicts, { patient: appointment.patient.name }),
-          );
-        }
       }
 
       await tx.appointment.update({ where: { id }, data: { startsAt, endsAt } });
@@ -192,14 +192,17 @@ export async function moveAppointment(_: FormState, formData: FormData): Promise
       });
       count = changes.length;
 
-      const conflicts = await findConflicts(tx, {
-        patientId: a.patientId,
-        slots: changes.map((c) => ({ startsAt: c.startsAt, endsAt: c.endsAt })),
+      await checkSchedule(tx, {
+        patient: { id: a.patientId, name: a.patient.name },
+        professional: { id: a.professionalId, name: a.professional.name },
+        // só o que muda de lugar ou de duração é conferido de novo
+        slots: changes
+          .filter((c, i) => c.startsAt.getTime() !== targets[i].startsAt.getTime() || c.endsAt.getTime() !== targets[i].endsAt.getTime())
+          .map((c) => ({ startsAt: c.startsAt, endsAt: c.endsAt })),
         excludeAppointmentIds: changes.map((c) => c.id),
+        confirmed: isConfirmed(formData),
+        willBlock: a.exclusive,
       });
-      if (conflicts.length) {
-        throw new UserError(describeConflicts(conflicts, { patient: a.patient.name }));
-      }
 
       // para a troca não esbarrar nos horários dos próprios atendimentos da série, atualiza na ordem certa
       const ordered = dayDelta > 0 ? [...changes].reverse() : changes;
@@ -294,5 +297,23 @@ export async function deleteAppointment(_: FormState, formData: FormData): Promi
       return "Atendimento excluído.";
     });
     return { success: message };
+  });
+}
+
+const exclusiveSchema = z.object({ id: selectId("o atendimento"), exclusive: requiredEnum(["1", "0"], "Bloqueio") });
+
+/** Bloqueia ou libera o horário deste atendimento (bloqueado: ninguém marca outro com o profissional em cima). */
+export async function setAppointmentExclusive(_: FormState, formData: FormData): Promise<FormState> {
+  const parsed = parseForm(exclusiveSchema, formData);
+  if (parsed.state) return parsed.state;
+  const { id } = parsed.data;
+  const exclusive = parsed.data.exclusive === "1";
+
+  return runAction(["AGENDA", "LANCAMENTOS"], formData, async (user) => {
+    const a = await db.appointment.findUnique({ where: { id }, select: { professionalId: true } });
+    if (!a) throw new UserError("Atendimento não encontrado.");
+    await assertOwnProfessional(user.id, a.professionalId);
+    await db.appointment.update({ where: { id }, data: { exclusive } });
+    return { success: exclusive ? "Horário bloqueado." : "Horário liberado." };
   });
 }

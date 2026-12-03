@@ -8,7 +8,7 @@ import {
   MAX_OCCURRENCES, addMinutes, addMonths, dateOnly, endOfMonth, isDateString, localParts, occurrenceDates, zoned,
 } from "@/lib/dates";
 import { splitCents } from "@/lib/money";
-import { describeConflicts, findConflicts } from "@/lib/scheduling";
+import { checkSchedule } from "@/lib/scheduling";
 import {
   UserError, checkbox, dateField, integer, money, optional, optionalDate, optionalMoney, parseForm,
   requiredEnum, selectId, timeField, type FormState,
@@ -20,6 +20,7 @@ const createSchema = z.object({
   serviceId: selectId("o serviço"),
   kind: requiredEnum(["CONSULTATION", "RETURN", "SESSION"], "Tipo do atendimento"),
   aba: checkbox(),
+  exclusive: checkbox(),
   unitPrice: money("Valor unitário", { allowZero: true }),
   discount: optionalMoney(),
   recurrence: requiredEnum(["NONE", "DAILY", "WEEKLY", "BIWEEKLY", "MONTHLY"], "Repetição"),
@@ -109,13 +110,13 @@ export async function createEngagement(_: FormState, formData: FormData): Promis
     });
 
     const engagementId = await db.$transaction(async (tx) => {
-      const conflicts = await findConflicts(tx, {
-        patientId: patient.id,
+      await checkSchedule(tx, {
+        patient: { id: patient.id, name: patient.name },
+        professional: { id: professional.id, name: professional.name },
         slots,
+        confirmed: formData.get("confirmOverlap") === "1",
+        willBlock: d.exclusive,
       });
-      if (conflicts.length > 0) {
-        throw new UserError(describeConflicts(conflicts, { patient: patient.name }));
-      }
 
       const engagement = await tx.engagement.create({
         data: {
@@ -152,6 +153,7 @@ export async function createEngagement(_: FormState, formData: FormData): Promis
           startsAt: s.startsAt,
           endsAt: s.endsAt,
           priceCents: shares[i],
+          exclusive: d.exclusive,
         })),
         select: { id: true, sequence: true, startsAt: true },
       });
@@ -218,6 +220,9 @@ const updateSchema = z.object({
   serviceId: selectId("o serviço"),
   kind: requiredEnum(["CONSULTATION", "RETURN", "SESSION"], "Tipo do atendimento"),
   aba: checkbox(),
+  exclusive: checkbox(),
+  /** Como o "bloquear horário" estava ao abrir a tela: só muda os atendimentos se o usuário mexer. */
+  exclusiveInitial: z.enum(["1", "0"]).optional().default("0"),
   unitPrice: optionalMoney(),
   discount: optionalMoney(),
   notes: optional(1000),
@@ -259,16 +264,24 @@ export async function updateEngagement(_: FormState, formData: FormData): Promis
       const future = e.appointments.filter((a) => a.startsAt >= now && (a.status === "SCHEDULED" || a.status === "CONFIRMED"));
       const futureIds = future.map((a) => a.id);
 
-      if (professional.id !== e.professionalId && future.length > 0) {
-        const conflicts = await findConflicts(tx, {
-          patientId: e.patientId,
+      const professionalChanged = professional.id !== e.professionalId;
+      const blockChanged = d.exclusive !== (d.exclusiveInitial === "1");
+      const willBlock = blockChanged ? d.exclusive : future.some((a) => a.exclusive);
+      if (future.length > 0 && (professionalChanged || (blockChanged && d.exclusive))) {
+        await checkSchedule(tx, {
+          patient: { id: e.patientId, name: e.patient.name },
+          professional: { id: professional.id, name: professional.name },
           slots: future.map((a) => ({ startsAt: a.startsAt, endsAt: a.endsAt })),
           excludeAppointmentIds: futureIds,
+          confirmed: formData.get("confirmOverlap") === "1",
+          willBlock,
         });
-        if (conflicts.length) {
-          throw new UserError(describeConflicts(conflicts, { patient: e.patient.name }));
-        }
+      }
+      if (professionalChanged && future.length > 0) {
         await tx.appointment.updateMany({ where: { id: { in: futureIds } }, data: { professionalId: professional.id } });
+      }
+      if (blockChanged && future.length > 0) {
+        await tx.appointment.updateMany({ where: { id: { in: futureIds } }, data: { exclusive: d.exclusive } });
       }
 
       if (service.id !== e.serviceId) {

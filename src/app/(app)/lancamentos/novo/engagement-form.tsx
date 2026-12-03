@@ -134,6 +134,10 @@ export function EngagementForm({ defaultPatient, professionals, services, plans,
             options={services.map((s) => ({ value: s.id, label: s.name }))}
           />
           <CheckboxField name="aba" label="Paciente ABA" hint="Aparece com um cérebro na agenda e no filtro ABA" />
+          <CheckboxField
+            name="exclusive" label="Bloquear este horário"
+            hint="Ninguém poderá marcar outro atendimento deste profissional em cima destas sessões"
+          />
         </FormGrid>
         {kind === "RETURN" && (
           <p className="mt-3 rounded-lg bg-accent-50 px-3 py-2 text-xs text-accent-700">

@@ -4,7 +4,7 @@ import {
   createContext, startTransition, useActionState, useContext, useEffect, useRef, useState,
   type ChangeEvent, type FormEvent, type ReactNode,
 } from "react";
-import { AlertCircle, CheckCircle2, Loader2 } from "lucide-react";
+import { AlertCircle, CheckCircle2, Loader2, TriangleAlert } from "lucide-react";
 import clsx from "clsx";
 import type { FormState } from "@/lib/form";
 import { SearchSelect } from "@/components/search-select";
@@ -41,6 +41,18 @@ export function ActionForm({
   const [state, formAction, pending] = useActionState(action, {} as FormState);
   const formRef = useRef<HTMLFormElement>(null);
   const readOnly = useContext(ReadOnlyCtx);
+  // pedido de confirmação (conflito de horário): guarda o que foi enviado para reenviar confirmado
+  const lastData = useRef<FormData | null>(null);
+  const [answered, setAnswered] = useState<FormState | null>(null);
+  const confirm = state.confirm && answered !== state ? state.confirm : null;
+
+  function confirmAnyway() {
+    const data = lastData.current;
+    if (!data) return;
+    data.set("confirmOverlap", "1");
+    setAnswered(state);
+    startTransition(() => formAction(data));
+  }
 
   useEffect(() => {
     if (resetOnSuccess && state.success && !state.error) formRef.current?.reset();
@@ -50,6 +62,7 @@ export function ActionForm({
     event.preventDefault();
     const submitter = (event.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null;
     const data = new FormData(event.currentTarget, submitter);
+    lastData.current = data;
     startTransition(() => formAction(data));
   }
 
@@ -85,6 +98,27 @@ export function ActionForm({
           </ul>
         )}
         {children}
+        {confirm && (
+          <div className="fixed inset-0 z-[80] flex items-center justify-center p-4 text-left">
+            <div className="absolute inset-0 bg-black/40" aria-hidden />
+            <div role="alertdialog" aria-modal="true" aria-label="Conflito de horário" className="relative w-full max-w-md rounded-xl border border-amber-300 bg-surface p-5 shadow-xl">
+              <p className="flex items-center gap-2 text-sm font-semibold text-amber-800">
+                <TriangleAlert className="size-5 shrink-0" /> Conflito de horário
+              </p>
+              <p className="mt-2 text-sm text-ink">{confirm.message}</p>
+              {confirm.details.length > 0 && (
+                <ul className="mt-2 max-h-48 space-y-0.5 overflow-y-auto rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                  {confirm.details.map((line, i) => <li key={i}>{line}</li>)}
+                </ul>
+              )}
+              <p className="mt-3 text-sm text-ink">Marcar mesmo assim?</p>
+              <div className="mt-3 flex flex-wrap justify-end gap-2">
+                <button type="button" className="btn btn-outline" onClick={() => setAnswered(state)}>Não marcar</button>
+                <button type="button" className="btn btn-primary" onClick={confirmAnyway}>Marcar mesmo assim</button>
+              </div>
+            </div>
+          </div>
+        )}
       </form>
     </FormCtx.Provider>
   );

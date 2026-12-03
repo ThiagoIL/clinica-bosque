@@ -3,7 +3,7 @@
 import type { AppointmentStatus } from "@/generated/prisma/enums";
 import { ActionForm, ConfirmSubmit, SubmitButton, TextField } from "@/components/ui/form-kit";
 import { localParts } from "@/lib/dates";
-import { rescheduleAppointment, setAppointmentStatus } from "@/app/(app)/agenda/actions";
+import { rescheduleAppointment, setAppointmentExclusive, setAppointmentStatus } from "@/app/(app)/agenda/actions";
 
 /**
  * Ações de um atendimento: informar a situação (agendamento confirmado, paciente presente ou ausente,
@@ -12,7 +12,7 @@ import { rescheduleAppointment, setAppointmentStatus } from "@/app/(app)/agenda/
 export function AppointmentActions({
   appointment,
 }: {
-  appointment: { id: string; status: AppointmentStatus; startsAt: Date };
+  appointment: { id: string; status: AppointmentStatus; startsAt: Date; exclusive: boolean };
 }) {
   const { date, time } = localParts(appointment.startsAt);
   const s = appointment.status;
@@ -53,6 +53,22 @@ export function AppointmentActions({
             <TextField name="time" label="Novo horário" type="time" defaultValue={time} />
           </div>
           <SubmitButton variant="outline">Reagendar</SubmitButton>
+        </ActionForm>
+      )}
+
+      {!canceled && (
+        <ActionForm action={setAppointmentExclusive} className="border-t border-line pt-4">
+          <input type="hidden" name="id" value={appointment.id} />
+          {appointment.exclusive ? (
+            <SubmitButton name="exclusive" value="0" variant="outline" size="sm">Liberar horário (hoje está bloqueado)</SubmitButton>
+          ) : (
+            <ConfirmSubmit
+              name="exclusive" value="1"
+              message="Bloquear este horário? Ninguém poderá marcar outro atendimento deste profissional em cima dele. O que já estiver marcado continua, com aviso de conflito."
+            >
+              Bloquear este horário
+            </ConfirmSubmit>
+          )}
         </ActionForm>
       )}
     </div>

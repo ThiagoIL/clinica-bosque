@@ -29,7 +29,7 @@ export default async function EditEngagementPage({ params }: { params: Promise<{
     include: {
       patient: { select: { name: true } },
       service: { select: { name: true } },
-      appointments: { orderBy: { startsAt: "asc" }, select: { startsAt: true, status: true } },
+      appointments: { orderBy: { startsAt: "asc" }, select: { startsAt: true, status: true, exclusive: true } },
       entries: { select: { status: true } },
     },
   });
@@ -48,6 +48,9 @@ export default async function EditEngagementPage({ params }: { params: Promise<{
 
   const perSession = e.billingMode === "PER_SESSION";
   const paid = e.entries.filter((x) => x.status === "PAID").length;
+  // "bloquear horário": marcado quando todas as sessões futuras em aberto já estão bloqueadas
+  const upcoming = e.appointments.filter((a) => a.startsAt >= new Date() && (a.status === "SCHEDULED" || a.status === "CONFIRMED"));
+  const allBlocked = upcoming.length > 0 && upcoming.every((a) => a.exclusive);
   const first = e.appointments[0];
   const last = e.appointments[e.appointments.length - 1];
 
@@ -79,6 +82,11 @@ export default async function EditEngagementPage({ params }: { params: Promise<{
                 options={optionsOf(attendanceKindLabels)}
               />
               <CheckboxField name="aba" label="Paciente ABA" defaultChecked={e.aba} hint="Aparece com um cérebro na agenda e no filtro ABA" />
+              <input type="hidden" name="exclusiveInitial" value={allBlocked ? "1" : "0"} />
+              <CheckboxField
+                name="exclusive" label="Bloquear o horário das próximas sessões" defaultChecked={allBlocked}
+                hint="Ninguém poderá marcar outro atendimento deste profissional em cima delas"
+              />
               {perSession ? (
                 <>
                   <TextField

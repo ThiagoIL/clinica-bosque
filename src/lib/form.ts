@@ -11,6 +11,8 @@ export type FormState = {
   fieldErrors?: Record<string, string>;
   /** Lista de detalhes exibida abaixo da mensagem (ex.: linhas com problema na importação de planilha). */
   details?: string[];
+  /** A ação pede confirmação antes de gravar (ex.: já há atendimento no horário). Confirmar reenvia com confirmOverlap=1. */
+  confirm?: { message: string; details: string[] };
   /** Valores enviados, devolvidos para repreencher o formulário após um erro. */
   values?: Record<string, string>;
 };
@@ -26,6 +28,13 @@ export function formValues(formData: FormData): Record<string, string> {
 /** Erro de regra de negócio, exibido ao usuário como está. */
 export class UserError extends Error {
   constructor(message: string, public fieldErrors?: Record<string, string>) {
+    super(message);
+  }
+}
+
+/** Nada foi gravado: o usuário precisa confirmar antes (vira `FormState.confirm`). */
+export class NeedsConfirmation extends Error {
+  constructor(message: string, public details: string[] = []) {
     super(message);
   }
 }

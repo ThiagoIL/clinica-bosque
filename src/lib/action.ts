@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { requireUser } from "@/lib/auth";
 import { hasAccess, loadSnapshot } from "@/lib/access";
 import type { Access } from "@/lib/modules";
-import { UserError, formValues, type FormState } from "@/lib/form";
+import { NeedsConfirmation, UserError, formValues, type FormState } from "@/lib/form";
 
 type Outcome = FormState | { redirectTo: string } | void;
 
@@ -59,6 +59,7 @@ export async function runAction(
     }
     outcome = await fn(user);
   } catch (error) {
+    if (error instanceof NeedsConfirmation) return { confirm: { message: error.message, details: error.details }, values };
     if (error instanceof UserError) return { error: error.message, fieldErrors: error.fieldErrors, values };
     const friendly = friendlyDatabaseError(error);
     if (friendly) return { error: friendly, values };
