@@ -17,12 +17,59 @@ function limited(lines: string[]) {
 
 const overlapping = (slots: Slot[]) => slots.map((s) => ({ startsAt: { lt: s.endsAt }, endsAt: { gt: s.startsAt } }));
 
+/** O que já ocupa a agenda do profissional num horário (atendimento ou evento). */
+type Busy = Slot & { label: string; blocks: boolean };
+
+async function professionalBusy(
+  db: Db,
+  professionalId: string,
+  slots: Slot[],
+  exclude: { appointmentIds?: string[]; eventId?: string },
+): Promise<Busy[]> {
+  // dois usuários marcando o mesmo profissional ao mesmo tempo: um espera o outro terminar de gravar
+  await db.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${professionalId}))`;
+  const appointments = await db.appointment.findMany({
+    where: {
+      professionalId,
+      status: { not: "CANCELED" },
+      ...(exclude.appointmentIds?.length ? { id: { notIn: exclude.appointmentIds } } : {}),
+      OR: overlapping(slots),
+    },
+    include: { patient: { select: { name: true } } },
+  });
+  const events = await db.professionalEvent.findMany({
+    where: { professionalId, ...(exclude.eventId ? { id: { not: exclude.eventId } } : {}), OR: overlapping(slots) },
+  });
+  return [
+    ...appointments.map((a) => ({ startsAt: a.startsAt, endsAt: a.endsAt, blocks: a.exclusive, label: `${when(a)} — ${a.patient.name}` })),
+    ...events.map((e) => ({ startsAt: e.startsAt, endsAt: e.endsAt, blocks: e.blocks, label: `${when(e)} — Evento: ${e.title}` })),
+  ].sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime());
+}
+
+/** Recusa o que está bloqueado; pede confirmação para o que só está ocupado. */
+function judge(professionalName: string, busy: Busy[], confirmed: boolean, willBlock?: boolean) {
+  const blocked = busy.filter((b) => b.blocks);
+  if (blocked.length) {
+    throw new UserError(
+      `Horário bloqueado: ${professionalName} não aceita outro compromisso em ${limited(blocked.map((b) => b.label)).join("; ")}. ` +
+        "Escolha outro horário ou libere o bloqueio na agenda.",
+    );
+  }
+  if (busy.length && !confirmed) {
+    throw new NeedsConfirmation(
+      `${professionalName} já tem ${busy.length === 1 ? "um compromisso marcado" : `${busy.length} compromissos marcados`} nesse horário.` +
+        (willBlock ? " O horário ficará bloqueado para novos agendamentos; o que já está marcado continua, com aviso de conflito." : ""),
+      limited(busy.map((b) => b.label)),
+    );
+  }
+}
+
 /**
- * Confere se os horários podem ser marcados. Chamar dentro da transação que grava.
+ * Confere se os horários de atendimento podem ser marcados. Chamar dentro da transação que grava.
  *  - **paciente** já em outro atendimento no horário: sempre recusa (ele não pode estar em dois lugares);
- *  - **profissional** com um horário **bloqueado** ali: recusa;
- *  - **profissional** já com outro atendimento no horário: pede confirmação ("marcar mesmo assim?"), pois ele pode
- *    ter vários ao mesmo tempo (grupo, encaixe); depois de confirmado, a agenda mostra o aviso de conflito.
+ *  - **profissional** com um horário **bloqueado** ali (atendimento ou evento): recusa;
+ *  - **profissional** já com atendimento ou evento no horário: pede confirmação ("marcar mesmo assim?"), pois ele
+ *    pode ter vários ao mesmo tempo (grupo, encaixe); depois de confirmado, a agenda mostra o aviso de conflito.
  * `willBlock` avisa, na confirmação, que o horário ficará bloqueado para os próximos agendamentos.
  */
 export async function checkSchedule(
@@ -38,17 +85,15 @@ export async function checkSchedule(
 ) {
   const { patient, professional, slots, excludeAppointmentIds = [], confirmed, willBlock } = args;
   if (slots.length === 0) return;
-  // dois usuários marcando o mesmo profissional ao mesmo tempo: um espera o outro terminar de gravar
-  await db.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${professional.id}))`;
-
-  const base = {
-    status: { not: "CANCELED" as const },
-    ...(excludeAppointmentIds.length ? { id: { notIn: excludeAppointmentIds } } : {}),
-    OR: overlapping(slots),
-  };
+  const busy = await professionalBusy(db, professional.id, slots, { appointmentIds: excludeAppointmentIds });
 
   const samePatient = await db.appointment.findMany({
-    where: { ...base, patientId: patient.id },
+    where: {
+      patientId: patient.id,
+      status: { not: "CANCELED" },
+      ...(excludeAppointmentIds.length ? { id: { notIn: excludeAppointmentIds } } : {}),
+      OR: overlapping(slots),
+    },
     orderBy: { startsAt: "asc" },
     include: { professional: { select: { name: true } } },
   });
@@ -57,24 +102,14 @@ export async function checkSchedule(
     throw new UserError(`Conflito de horário do paciente: ${lines.join("; ")}.`);
   }
 
-  const busy = await db.appointment.findMany({
-    where: { ...base, professionalId: professional.id },
-    orderBy: { startsAt: "asc" },
-    include: { patient: { select: { name: true } } },
-  });
-  const blocked = busy.filter((a) => a.exclusive);
-  if (blocked.length) {
-    const lines = limited(blocked.map((a) => `${when(a)} com ${a.patient.name}`));
-    throw new UserError(
-      `Horário bloqueado: ${professional.name} não aceita outro atendimento em ${lines.join("; ")}. ` +
-        "Escolha outro horário ou libere o bloqueio no card da agenda.",
-    );
-  }
-  if (busy.length && !confirmed) {
-    throw new NeedsConfirmation(
-      `${professional.name} já tem ${busy.length === 1 ? "um atendimento marcado" : `${busy.length} atendimentos marcados`} nesse horário.` +
-        (willBlock ? " O horário ficará bloqueado para novos agendamentos; o que já está marcado continua, com aviso de conflito." : ""),
-      limited(busy.map((a) => `${when(a)} — ${a.patient.name}`)),
-    );
-  }
+  judge(professional.name, busy, confirmed, willBlock);
+}
+
+/** Mesma conferência para um evento do profissional (sem paciente). */
+export async function checkEvent(
+  db: Db,
+  args: { professional: { id: string; name: string }; slot: Slot; excludeEventId?: string; confirmed: boolean; willBlock?: boolean },
+) {
+  const busy = await professionalBusy(db, args.professional.id, [args.slot], { eventId: args.excludeEventId });
+  judge(args.professional.name, busy, args.confirmed, args.willBlock);
 }

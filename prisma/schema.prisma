@@ -370,6 +370,7 @@ model Professional {
   entries      FinancialEntry[]
   movements    StockMovement[]
   contracts    Contract[]
+  events       ProfessionalEvent[]
 
   @@index([name])
   @@index([specialtyId])
@@ -474,6 +475,25 @@ model Engagement {
 
   @@index([patientId])
   @@index([professionalId])
+}
+
+/// Evento do profissional sem paciente (palestra, reunião, férias…): aparece na agenda.
+model ProfessionalEvent {
+  id             String   @id @default(cuid())
+  professionalId String
+  title          String
+  description    String?
+  startsAt       DateTime
+  endsAt         DateTime
+  /// Bloqueia a agenda: nenhum atendimento ou outro evento do profissional pode ser marcado em cima.
+  blocks         Boolean  @default(false)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  professional Professional @relation(fields: [professionalId], references: [id], onDelete: Cascade)
+
+  @@index([professionalId, startsAt])
+  @@index([startsAt])
 }
 
 /// O paciente não pode ter dois atendimentos ao mesmo tempo (constraint de exclusão no banco — ver migration

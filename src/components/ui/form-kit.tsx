@@ -30,6 +30,7 @@ export function ActionForm({
   className,
   hideMessages,
   resetOnSuccess,
+  onSuccess,
 }: {
   action: Action;
   children: ReactNode;
@@ -37,8 +38,14 @@ export function ActionForm({
   hideMessages?: boolean;
   /** Limpa os campos quando a action retorna sucesso (ex.: adicionar anotação). */
   resetOnSuccess?: boolean;
+  /** Chamado quando a action retorna sucesso (ex.: fechar a janela). */
+  onSuccess?: () => void;
 }) {
   const [state, formAction, pending] = useActionState(action, {} as FormState);
+  useEffect(() => {
+    if (state.success && !state.error) onSuccess?.();
+    // só quando chega uma resposta nova (onSuccess pode ser recriado a cada desenho)
+  }, [state]);
   const formRef = useRef<HTMLFormElement>(null);
   const readOnly = useContext(ReadOnlyCtx);
   // pedido de confirmação (conflito de horário): guarda o que foi enviado para reenviar confirmado

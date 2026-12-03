@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { headers } from "next/headers";
 import clsx from "clsx";
-import { ChevronLeft, ChevronRight, Lock, Plus, TriangleAlert } from "lucide-react";
+import { CalendarDays, ChevronLeft, ChevronRight, Lock, Plus, TriangleAlert } from "lucide-react";
 import type { Prisma } from "@/generated/prisma/client";
 import { db } from "@/lib/db";
 import {
@@ -12,6 +12,7 @@ import { appointmentStatusLabel, appointmentStatusLabels } from "@/lib/labels";
 import { appointmentColors } from "@/lib/status";
 import { FilterBar, FilterField, LinkButton, PageHeader, param } from "@/components/ui/primitives";
 import { AgendaItem, type AgendaItemInfo } from "@/components/agenda-item";
+import { AgendaEvent, NewEventButton, type EventInfo } from "@/components/agenda-event";
 import { getAccess } from "@/lib/auth";
 import { levelOf } from "@/lib/access";
 import { ownProfessionalId } from "@/lib/scope";
@@ -42,6 +43,14 @@ type Item = Prisma.AppointmentGetPayload<{
 
 /** Dados da janelinha de um atendimento. */
 type ToInfo = (a: Item) => AgendaItemInfo;
+
+/** Eventos dos profissionais por dia e o que a janelinha deles precisa. */
+type Events = {
+  byDay: Map<string, EventInfo[]>;
+  professionals: { value: string; label: string }[];
+  locked: { id: string; name: string } | null;
+  canEdit: boolean;
+};
 
 export default async function AgendaPage({
   searchParams,
@@ -110,29 +119,75 @@ export default async function AgendaPage({
     }),
     patientOption(filters.patientId),
   ]);
-  // conflitos de horário: outros atendimentos do mesmo profissional por cima (busca sem os filtros da tela)
-  const professionalIds = [...new Set(items.map((i) => i.professionalId))];
-  const busy = professionalIds.length
-    ? await db.appointment.findMany({
-        where: { professionalId: { in: professionalIds }, status: { not: "CANCELED" }, startsAt: { lt: rangeEnd }, endsAt: { gt: rangeStart } },
+  // eventos dos profissionais: não têm paciente, então somem quando se filtra por paciente, tipo, ABA ou situação
+  const showEvents = !filters.patientId && !filters.kind && !filters.aba && (status === "" || status === "all");
+  const events = showEvents
+    ? await db.professionalEvent.findMany({
+        where: {
+          startsAt: { lt: rangeEnd },
+          endsAt: { gt: rangeStart },
+          ...(filters.professionalId ? { professionalId: filters.professionalId } : {}),
+          ...(filters.specialtyId ? { professional: { specialtyId: filters.specialtyId } } : {}),
+        },
         orderBy: { startsAt: "asc" },
-        select: { id: true, professionalId: true, startsAt: true, endsAt: true, patient: { select: { name: true } } },
+        include: { professional: { select: { name: true } } },
       })
     : [];
-  const busyByProfessional = new Map<string, typeof busy>();
-  for (const b of busy) {
+  const locked = own ? await db.professional.findUnique({ where: { id: own }, select: { id: true, name: true } }) : null;
+
+  // conflitos de horário: o que mais o mesmo profissional tem por cima (busca sem os filtros da tela)
+  const professionalIds = [...new Set([...items.map((i) => i.professionalId), ...events.map((e) => e.professionalId)])];
+  const inRange = { professionalId: { in: professionalIds }, startsAt: { lt: rangeEnd }, endsAt: { gt: rangeStart } };
+  const [busyAppointments, busyEvents] = professionalIds.length
+    ? await Promise.all([
+        db.appointment.findMany({
+          where: { ...inRange, status: { not: "CANCELED" } },
+          select: { id: true, professionalId: true, startsAt: true, endsAt: true, patient: { select: { name: true } } },
+        }),
+        db.professionalEvent.findMany({ where: inRange, select: { id: true, professionalId: true, startsAt: true, endsAt: true, title: true } }),
+      ])
+    : [[], []];
+  const busyByProfessional = new Map<string, { id: string; startsAt: Date; endsAt: Date; name: string }[]>();
+  for (const b of [
+    ...busyAppointments.map((a) => ({ ...a, name: a.patient.name })),
+    ...busyEvents.map((e) => ({ ...e, name: `Evento: ${e.title}` })),
+  ].sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime())) {
     const list = busyByProfessional.get(b.professionalId);
     if (list) list.push(b);
     else busyByProfessional.set(b.professionalId, [b]);
   }
+  const overlapsOf = (x: { id: string; professionalId: string; startsAt: Date; endsAt: Date }) =>
+    (busyByProfessional.get(x.professionalId) ?? [])
+      .filter((b) => b.id !== x.id && b.startsAt < x.endsAt && b.endsAt > x.startsAt)
+      .map((b) => `${formatTime(b.startsAt)}–${formatTime(b.endsAt)} ${b.name}`);
   const conflicts = new Map<string, string[]>();
   for (const a of items) {
     if (a.status === "CANCELED") continue;
-    const over = (busyByProfessional.get(a.professionalId) ?? []).filter(
-      (b) => b.id !== a.id && b.startsAt < a.endsAt && b.endsAt > a.startsAt,
-    );
-    if (over.length) conflicts.set(a.id, over.map((b) => `${formatTime(b.startsAt)}–${formatTime(b.endsAt)} ${b.patient.name}`));
+    const over = overlapsOf(a);
+    if (over.length) conflicts.set(a.id, over);
   }
+
+  const eventsByDay = new Map<string, EventInfo[]>();
+  for (const e of events) {
+    const start = localParts(e.startsAt);
+    const finish = localParts(e.endsAt);
+    const info: EventInfo = {
+      id: e.id,
+      professionalId: e.professionalId,
+      professionalName: e.professional.name,
+      title: e.title,
+      description: e.description,
+      date: start.date,
+      start: start.time,
+      end: finish.time,
+      when: `${formatDate(start.date)} ${start.time}–${finish.time}`,
+      blocks: e.blocks,
+      conflicts: overlapsOf(e),
+    };
+    eventsByDay.set(start.date, [...(eventsByDay.get(start.date) ?? []), info]);
+  }
+  const canEditAgenda = canMoveAny;
+  const eventContext: Events = { byDay: eventsByDay, professionals, locked, canEdit: canEditAgenda };
 
   const whatsappTemplates = {
     templates: templates.map(({ id, name, body }) => ({ id, name, body })),
@@ -221,10 +276,17 @@ export default async function AgendaPage({
         title="Agenda"
         description={own ? "Seus atendimentos. A agenda dos demais profissionais não aparece para o seu usuário." : undefined}
         actions={
-          canLaunch ? (
-            <LinkButton href={`/lancamentos/novo?date=${date}${professionalId ? `&professionalId=${professionalId}` : ""}${patientId ? `&patientId=${patientId}` : ""}`}>
-              <Plus className="size-4" /> Novo lançamento
-            </LinkButton>
+          canEditAgenda || canLaunch ? (
+            <>
+              {canEditAgenda && (
+                <NewEventButton professionals={professionals} locked={locked} defaultDate={date} defaultProfessionalId={professionalId || undefined} />
+              )}
+              {canLaunch && (
+                <LinkButton href={`/lancamentos/novo?date=${date}${professionalId ? `&professionalId=${professionalId}` : ""}${patientId ? `&patientId=${patientId}` : ""}`}>
+                  <Plus className="size-4" /> Novo lançamento
+                </LinkButton>
+              )}
+            </>
           ) : undefined
         }
       />
@@ -289,19 +351,23 @@ export default async function AgendaPage({
           <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
             <Lock className="size-3.5" /> Horário bloqueado
           </span>
+          <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+            <CalendarDays className="size-3.5 text-violet-700" /> Evento do profissional
+          </span>
         </div>
       </div>
 
       {view === "month" ? (
-        <MonthGrid days={days} month={date.slice(0, 7)} today={today} byDay={byDay} build={build} toInfo={toInfo} openId={selectedId} />
+        <MonthGrid events={eventContext} days={days} month={date.slice(0, 7)} today={today} byDay={byDay} build={build} toInfo={toInfo} openId={selectedId} />
       ) : (
         <TimeGrid
+          events={eventContext}
           days={days} today={today} byDay={byDay} build={build} toInfo={toInfo} openId={selectedId}
           professionalId={professionalId} patientId={patientId} canLaunch={canLaunch}
         />
       )}
 
-      {items.length === 0 && (
+      {items.length === 0 && events.length === 0 && (
         <p className="mt-4 text-center text-sm text-muted">
           Nenhum atendimento em {view === "month" ? monthName(date) : "este período"} com os filtros atuais.
         </p>
@@ -313,8 +379,8 @@ export default async function AgendaPage({
 type Build = (over: Record<string, string | undefined>) => string;
 
 function MonthGrid({
-  days, month, today, byDay, build, toInfo, openId,
-}: { days: string[]; month: string; today: string; byDay: Map<string, Item[]>; build: Build; toInfo: ToInfo; openId?: string }) {
+  days, month, today, byDay, build, toInfo, openId, events,
+}: { days: string[]; month: string; today: string; byDay: Map<string, Item[]>; build: Build; toInfo: ToInfo; openId?: string; events: Events }) {
   const heads = days.slice(0, 7);
   return (
     <div className="overflow-x-auto rounded-xl border border-line bg-surface">
@@ -326,6 +392,11 @@ function MonthGrid({
       <div className="grid min-w-[44rem] grid-cols-7">
         {days.map((d) => {
           const list = byDay.get(d) ?? [];
+          const dayEvents = events.byDay.get(d) ?? [];
+          // os eventos aparecem primeiro; o dia mostra até 3 itens no total
+          const shownEvents = dayEvents.slice(0, 3);
+          const shown = list.slice(0, 3 - shownEvents.length);
+          const hidden = list.length + dayEvents.length - shown.length - shownEvents.length;
           const inMonth = d.startsWith(month);
           return (
             <div
@@ -342,7 +413,21 @@ function MonthGrid({
                 {Number(d.slice(8))}
               </Link>
               <ul className="space-y-0.5">
-                {list.slice(0, 3).map((a) => (
+                {shownEvents.map((e) => (
+                  <li key={e.id}>
+                    <AgendaEvent
+                      info={e} professionals={events.professionals} locked={events.locked} canEdit={events.canEdit}
+                      className="flex w-full items-center gap-1 truncate rounded bg-violet-50 px-1 py-0.5 text-left text-[11px] leading-tight text-violet-900 hover:bg-violet-100"
+                      title={`${e.start} ${e.title} — ${e.professionalName}`}
+                    >
+                      <CalendarDays className="size-3 shrink-0" />
+                      <span className="tabular-nums">{e.start}</span>
+                      <SlotFlags conflict={e.conflicts.length > 0} blocked={e.blocks} className="size-3" />
+                      <span className="truncate">{e.title}</span>
+                    </AgendaEvent>
+                  </li>
+                ))}
+                {shown.map((a) => (
                   <li key={a.id}>
                     <AgendaItem
                       info={toInfo(a)}
@@ -362,12 +447,12 @@ function MonthGrid({
                   </li>
                 ))}
               </ul>
-              {list.length > 3 && (
+              {hidden > 0 && (
                 <Link
                   href={build({ view: "day", date: d, a: undefined })}
                   className="mt-0.5 block px-1 text-[11px] font-medium text-brand-700 hover:underline"
                 >
-                  +{list.length - 3} mais
+                  +{hidden} mais
                 </Link>
               )}
             </div>
@@ -389,10 +474,10 @@ function SlotFlags({ conflict, blocked, className }: { conflict: boolean; blocke
 }
 
 /** Distribui eventos sobrepostos em colunas lado a lado. */
-function layoutLanes(list: Item[]) {
+function layoutLanes<T extends { startsAt: Date; endsAt: Date }>(list: T[]) {
   const sorted = [...list].sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime());
-  const placed: { item: Item; lane: number; lanes: number }[] = [];
-  let cluster: { item: Item; lane: number }[] = [];
+  const placed: { item: T; lane: number; lanes: number }[] = [];
+  let cluster: { item: T; lane: number }[] = [];
   let clusterEnd = 0;
   const laneEnds: number[] = [];
 
@@ -420,8 +505,9 @@ function layoutLanes(list: Item[]) {
 }
 
 function TimeGrid({
-  days, today, byDay, build, toInfo, openId, professionalId, patientId, canLaunch,
+  days, today, byDay, build, toInfo, openId, professionalId, patientId, canLaunch, events,
 }: {
+  events: Events;
   toInfo: ToInfo;
   openId?: string;
   canLaunch: boolean;
@@ -432,12 +518,13 @@ function TimeGrid({
   professionalId: string;
   patientId: string;
 }) {
-  const all = days.flatMap((d) => byDay.get(d) ?? []);
+  const all = [
+    ...days.flatMap((d) => byDay.get(d) ?? []).map((a) => ({ s: localParts(a.startsAt).time, e: localParts(a.endsAt).time })),
+    ...days.flatMap((d) => events.byDay.get(d) ?? []).map((ev) => ({ s: ev.start, e: ev.end })),
+  ];
   let startHour = 7;
   let endHour = 20;
-  for (const a of all) {
-    const s = localParts(a.startsAt).time;
-    const e = localParts(a.endsAt).time;
+  for (const { s, e } of all) {
     startHour = Math.min(startHour, Number(s.slice(0, 2)));
     endHour = Math.max(endHour, Number(e.slice(0, 2)) + (Number(e.slice(3)) > 0 ? 1 : 0));
   }
@@ -481,7 +568,12 @@ function TimeGrid({
           </div>
 
           {days.map((d) => {
-            const placed = layoutLanes(byDay.get(d) ?? []);
+            const placed = layoutLanes([
+              ...(byDay.get(d) ?? []).map((a) => ({ startsAt: a.startsAt, endsAt: a.endsAt, appointment: a, event: null })),
+              ...(events.byDay.get(d) ?? []).map((e) => ({
+                startsAt: zoned(e.date, e.start), endsAt: zoned(e.date, e.end), appointment: null, event: e,
+              })),
+            ]);
             return (
               <div key={d} data-agenda-day={d} className={clsx("relative border-l border-line", d === today && "bg-brand-50/40")} style={{ height: gridHeight }}>
                 {canLaunch && hours.map((h, i) => (
@@ -493,9 +585,29 @@ function TimeGrid({
                     style={{ top: i * HOUR_HEIGHT, height: HOUR_HEIGHT }}
                   />
                 ))}
-                {placed.map(({ item: a, lane, lanes }) => {
-                  const top = ((minutesOf(a.startsAt) - startHour * 60) / 60) * HOUR_HEIGHT;
-                  const height = Math.max(((minutesOf(a.endsAt) - minutesOf(a.startsAt)) / 60) * HOUR_HEIGHT, 24);
+                {placed.map(({ item, lane, lanes }) => {
+                  const top = ((minutesOf(item.startsAt) - startHour * 60) / 60) * HOUR_HEIGHT;
+                  const height = Math.max(((minutesOf(item.endsAt) - minutesOf(item.startsAt)) / 60) * HOUR_HEIGHT, 24);
+                  const box = { top, height, left: `calc(${(lane / lanes) * 100}% + 1px)`, width: `calc(${100 / lanes}% - 3px)` };
+                  if (item.event) {
+                    const e = item.event;
+                    return (
+                      <AgendaEvent
+                        key={e.id} info={e} professionals={events.professionals} locked={events.locked} canEdit={events.canEdit}
+                        className="absolute flex flex-col justify-start overflow-hidden rounded-md border border-dashed border-violet-400 bg-violet-100 px-1.5 py-1 text-left text-[11px] leading-tight text-violet-950 shadow-xs transition hover:z-10 hover:shadow-md"
+                        style={box}
+                        title={`Evento: ${e.title} — ${e.professionalName}`}
+                      >
+                        <span className="flex w-full items-center gap-1 font-semibold">
+                          <CalendarDays className="size-3.5 shrink-0" />
+                          <SlotFlags conflict={e.conflicts.length > 0} blocked={e.blocks} className="size-3.5" />
+                          <span className="truncate">{e.start} {e.title}</span>
+                        </span>
+                        <span className="block w-full truncate opacity-75">{e.professionalName}</span>
+                      </AgendaEvent>
+                    );
+                  }
+                  const a = item.appointment!;
                   return (
                     <AgendaItem
                       key={a.id}
@@ -507,10 +619,7 @@ function TimeGrid({
                         a.status === "CANCELED" && "line-through opacity-60",
                       )}
                       style={{
-                        top,
-                        height,
-                        left: `calc(${(lane / lanes) * 100}% + 1px)`,
-                        width: `calc(${100 / lanes}% - 3px)`,
+                        ...box,
                         borderColor: appointmentColors[a.status],
                         background: `${appointmentColors[a.status]}26`,
                       }}
