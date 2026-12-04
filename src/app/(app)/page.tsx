@@ -1,5 +1,7 @@
 import Link from "next/link";
+import { Cake } from "lucide-react";
 import { db } from "@/lib/db";
+import { birthdaysOn } from "@/lib/birthdays";
 import {
   addDays, dateOnly, endOfMonth, formatDate, formatTime, monthTitle, startOfMonth, todayString, weekdayName, zoned,
 } from "@/lib/dates";
@@ -34,6 +36,14 @@ export default async function DashboardPage({
   const monthEnd = dateOnly(endOfMonth(today));
   const in7 = dateOnly(addDays(today, 7));
   const sum = (r: { _sum: { amountCents: number | null } }) => r._sum.amountCents ?? 0;
+
+  // aniversariantes do dia entre os funcionários: lembrete para todos os usuários, com qualquer perfil
+  const [birthdays, me] = await Promise.all([
+    birthdaysOn(today),
+    db.user.findUnique({ where: { id: user.id }, select: { professionalId: true } }),
+  ]);
+  const myBirthday = !!me?.professionalId && birthdays.some((b) => b.id === me.professionalId);
+  const others = birthdays.filter((b) => b.id !== me?.professionalId);
 
   // Só consulta o que o usuário pode ver.
   const [appointmentsToday, upcomingCount, patientCount, finance, stockItems, contractAlerts] = await Promise.all([
@@ -93,6 +103,33 @@ export default async function DashboardPage({
         <p className="mb-4 rounded-lg border border-line bg-surface px-4 py-3 text-sm text-muted">
           Seu usuário ainda não tem acesso a nenhum módulo. Peça ao administrador da empresa para definir o seu perfil de acesso.
         </p>
+      )}
+
+      {(myBirthday || others.length > 0) && (
+        <div className="mb-6 flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
+          <Cake className="mt-0.5 size-5 shrink-0 text-amber-600" aria-hidden />
+          <div className="space-y-0.5">
+            {myBirthday && <p className="font-semibold">Feliz aniversário, {user.name.split(" ")[0]}! 🎉</p>}
+            {others.length > 0 && (
+              <>
+                <p className="font-semibold">
+                  {others.length === 1 ? "Aniversariante de hoje" : "Aniversariantes de hoje"}
+                  {myBirthday ? " também" : ""}
+                </p>
+                <p>
+                  {others.map((b, i) => (
+                    <span key={b.id}>
+                      {i > 0 && (i === others.length - 1 ? " e " : ", ")}
+                      <strong>{b.name}</strong>
+                      {b.detail && <span className="text-amber-800"> ({b.detail})</span>}
+                    </span>
+                  ))}
+                  . Não esqueça de dar os parabéns!
+                </p>
+              </>
+            )}
+          </div>
+        </div>
       )}
 
       {(can("AGENDA") || can("PACIENTES") || can("ESTOQUE") || can("CONTRATOS")) && (
