@@ -21,6 +21,8 @@ const nextConfig = {
     return [
       { source: "/fornecedores", destination: "/profissionais", permanent: true },
       { source: "/colaboradores", destination: "/profissionais", permanent: true },
+      // o Extrato saiu: o fluxo de caixa tem o filtro de conta e o Painel financeiro mostra as movimentações
+      { source: "/financeiro/extrato", destination: "/financeiro/painel", permanent: false },
     ];
   },
   async headers() {

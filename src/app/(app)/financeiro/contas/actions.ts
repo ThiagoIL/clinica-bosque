@@ -3,7 +3,7 @@
 import { z } from "zod";
 import { db } from "@/lib/db";
 import { runAction } from "@/lib/action";
-import { checkbox, parseForm, required, requiredEnum, type FormState } from "@/lib/form";
+import { checkbox, optionalEnum, parseForm, required, requiredEnum, type FormState } from "@/lib/form";
 import { parseMoney } from "@/lib/money";
 
 const accountSchema = z.object({
@@ -34,6 +34,7 @@ const categorySchema = z.object({
   id: z.string().optional(),
   name: required("Nome", 80),
   kind: requiredEnum(["INCOME", "EXPENSE"], "Tipo"),
+  dreGroup: optionalEnum(["REVENUE", "DEDUCTION", "SERVICE_COST", "EXPENSE", "FINANCIAL"] as const),
   active: checkbox(),
 });
 

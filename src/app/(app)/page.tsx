@@ -158,8 +158,8 @@ export default async function DashboardPage({
 
       {finance && (
         <div className="mb-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <Stat label={`Recebido em ${monthName}`} value={formatMoney(finance[0]._sum.paidAmountCents ?? 0)} tone="good" href="/financeiro/extrato" />
-          <Stat label={`Pago em ${monthName}`} value={formatMoney(finance[1]._sum.paidAmountCents ?? 0)} href="/financeiro/extrato" />
+          <Stat label={`Recebido em ${monthName}`} value={formatMoney(finance[0]._sum.paidAmountCents ?? 0)} tone="good" href="/financeiro/painel" />
+          <Stat label={`Pago em ${monthName}`} value={formatMoney(finance[1]._sum.paidAmountCents ?? 0)} href="/financeiro/painel" />
           <Stat
             label="A receber"
             value={formatMoney(sum(finance[2]) + sum(finance[3]))}

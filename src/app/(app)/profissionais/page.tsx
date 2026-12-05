@@ -8,6 +8,10 @@ import {
 } from "@/components/ui/form-kit";
 import { Badge, Card, EmptyState, FilterBar, FilterField, LinkButton, PageHeader, param } from "@/components/ui/primitives";
 import { deleteProfessional, saveProfessional } from "./actions";
+import { ProfessionalFinanceTab } from "./finance-tab";
+import { getAccess } from "@/lib/auth";
+import { levelOf } from "@/lib/access";
+import clsx from "clsx";
 
 export const metadata = { title: "Profissionais" };
 
@@ -22,6 +26,9 @@ export default async function ProfessionalsPage({
   const q = param(sp.q)?.trim() ?? "";
   const kind = param(sp.kind) ?? "";
   const status = param(sp.status) ?? "all";
+  const access = await getAccess();
+  const financeLevel = levelOf(access, "FINANCEIRO");
+  const tab = param(sp.aba) === "financeiro" && financeLevel !== "NONE" ? "financeiro" : "dados";
 
   const [professionals, editing] = await Promise.all([
     db.professional.findMany({
@@ -59,6 +66,27 @@ export default async function ProfessionalsPage({
 
       {showForm && (
         <Card title={editing ? `Editar ${editing.name}` : "Novo profissional"} className="mb-6">
+          {editing && financeLevel !== "NONE" && (
+            <nav role="tablist" className="-mt-2 mb-5 flex gap-1 border-b border-line">
+              {[
+                { id: "dados", label: "Dados", href: `/profissionais?edit=${editing.id}` },
+                { id: "financeiro", label: "Financeiro", href: `/profissionais?edit=${editing.id}&aba=financeiro` },
+              ].map((t) => (
+                <Link
+                  key={t.id} href={t.href} role="tab" aria-selected={tab === t.id}
+                  className={clsx(
+                    "-mb-px border-b-2 px-4 py-2 text-sm font-medium",
+                    tab === t.id ? "border-brand-600 text-brand-700" : "border-transparent text-muted hover:text-ink",
+                  )}
+                >
+                  {t.label}
+                </Link>
+              ))}
+            </nav>
+          )}
+          {editing && tab === "financeiro" ? (
+            <ProfessionalFinanceTab professionalId={editing.id} canEdit={financeLevel === "EDIT"} />
+          ) : (
           <ActionForm key={editing?.id ?? "new"} action={saveProfessional}>
             {editing && <input type="hidden" name="id" value={editing.id} />}
             <FormGrid>
@@ -110,6 +138,7 @@ export default async function ProfessionalsPage({
               )}
             </FormActions>
           </ActionForm>
+          )}
         </Card>
       )}
 

@@ -21,6 +21,10 @@ export default async function CashFlowPage({
   const from = isDateString(param(sp.from)) ? param(sp.from)! : startOfMonth(today);
   const to = isDateString(param(sp.to)) ? param(sp.to)! : endOfMonth(today);
   const group = (["day", "week", "month"] as const).find((g) => g === param(sp.group)) ?? "day";
+  const accounts = await db.financialAccount.findMany({ orderBy: [{ active: "desc" }, { name: "asc" }], select: { id: true, name: true, active: true } });
+  const accountId = accounts.some((a) => a.id === param(sp.account)) ? param(sp.account)! : "";
+  // com uma conta escolhida: realizado só dessa conta; previsto só das contas em aberto já destinadas a ela
+  const byAccount = accountId ? { accountId } : {};
 
   const keyOf = (date: string): { key: string; label: string } => {
     if (group === "day") return { key: date, label: formatDate(date) };
@@ -32,18 +36,18 @@ export default async function CashFlowPage({
   };
 
   const [opening, paid, open, overdue] = await Promise.all([
-    balanceBefore(dateOnly(from)),
+    balanceBefore(dateOnly(from), accountId || undefined),
     db.financialEntry.findMany({
-      where: { status: "PAID", paidOn: { gte: dateOnly(from), lte: dateOnly(to) } },
+      where: { status: "PAID", paidOn: { gte: dateOnly(from), lte: dateOnly(to) }, ...byAccount },
       select: { kind: true, paidOn: true, paidAmountCents: true, amountCents: true },
     }),
     db.financialEntry.findMany({
-      where: { status: "PENDING", dueDate: { gte: dateOnly(from), lte: dateOnly(to) } },
+      where: { status: "PENDING", dueDate: { gte: dateOnly(from), lte: dateOnly(to) }, ...byAccount },
       select: { kind: true, dueDate: true, amountCents: true },
     }),
     db.financialEntry.groupBy({
       by: ["kind"],
-      where: { status: "PENDING", dueDate: { lt: dateOnly(from) } },
+      where: { status: "PENDING", dueDate: { lt: dateOnly(from) }, ...byAccount },
       _sum: { amountCents: true },
     }),
   ]);
@@ -84,6 +88,14 @@ export default async function CashFlowPage({
       />
 
       <FilterBar action="/financeiro/fluxo">
+        <FilterField label="Conta">
+          <select name="account" defaultValue={accountId} className="input">
+            <option value="">Todas as contas</option>
+            {accounts.map((a) => (
+              <option key={a.id} value={a.id}>{a.active ? a.name : `${a.name} (inativa)`}</option>
+            ))}
+          </select>
+        </FilterField>
         <FilterField label="De">
           <input type="date" name="from" defaultValue={from} className="input" />
         </FilterField>
@@ -164,6 +176,7 @@ export default async function CashFlowPage({
       )}
       <p className="mt-3 text-xs text-muted">
         Realizado considera a data do pagamento; previsto considera o vencimento das contas em aberto.
+        {accountId && " Com uma conta escolhida, o previsto mostra só as contas em aberto já destinadas a ela."}
       </p>
     </>
   );

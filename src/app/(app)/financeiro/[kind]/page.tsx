@@ -10,7 +10,10 @@ import { kindFromSlug } from "@/lib/finance";
 import {
   Badge, EmptyState, FilterBar, FilterField, LinkButton, PageHeader, Pagination, Stat, param,
 } from "@/components/ui/primitives";
-import { PatientFilter, PeriodFilter, ProfessionalFilter, StatusFilter } from "@/components/filter-fields";
+import { AbaFilter, PatientFilter, PeriodFilter, ProfessionalFilter, StatusFilter } from "@/components/filter-fields";
+import { PayablesTabs } from "@/components/payables-tabs";
+import { monthLabel } from "@/lib/payroll";
+import { payrollItemLabels } from "@/lib/labels";
 
 const PAGE_SIZE = 25;
 
@@ -37,6 +40,7 @@ export default async function EntriesPage({
   const to = isDateString(param(sp.to)) ? param(sp.to)! : "";
   const q = param(sp.q)?.trim() ?? "";
   const partyId = param(sp.party) ?? "";
+  const aba = income ? (param(sp.aba) ?? "") : "";
   const page = Math.max(1, Number(param(sp.page)) || 1);
   const today = dateOnly(todayString());
 
@@ -46,6 +50,18 @@ export default async function EntriesPage({
     ...(q ? { description: { contains: q, mode: "insensitive" } } : {}),
     ...(partyId ? (income ? { patientId: partyId } : { professionalId: partyId }) : {}),
   };
+  // ABA: a cobrança vem de um lançamento (contrato) ABA, direto ou pelo atendimento
+  const abaWhere: Prisma.FinancialEntryWhereInput = {
+    OR: [{ engagement: { aba: true } }, { appointment: { engagement: { aba: true } } }],
+  };
+  const baseFiltered: Prisma.FinancialEntryWhereInput =
+    aba === "1" ? { AND: [base, abaWhere] } : aba === "0" ? { AND: [base, { NOT: abaWhere }] } : base;
+  // Em Contas a pagar, o valor de cada profissional da folha fica na aba Folha de pagamento (aqui só o resumo),
+  // a não ser que se filtre pelo favorecido ou pela descrição.
+  const hidePayroll = !income && !partyId && !q;
+  const listBase: Prisma.FinancialEntryWhereInput = hidePayroll
+    ? { AND: [baseFiltered, { OR: [{ payrollItem: null }, { payrollItem: { not: "PAY" } }] }] }
+    : baseFiltered;
 
   const statusWhere: Prisma.FinancialEntryWhereInput =
     status === "open"
@@ -58,9 +74,9 @@ export default async function EntriesPage({
             ? { status: "CANCELED" }
             : {};
   // quando há filtro de período e de status vencido, o gte/lte do período precisa conviver com lt
-  const where: Prisma.FinancialEntryWhereInput = { AND: [base, statusWhere] };
+  const where: Prisma.FinancialEntryWhereInput = { AND: [listBase, statusWhere] };
 
-  const [entries, total, byStatus, overdueSum, parties, partyFilter] = await Promise.all([
+  const [entries, total, byStatus, overdueSum, parties, partyFilter, payrollOpen] = await Promise.all([
     db.financialEntry.findMany({
       where,
       orderBy: [{ dueDate: "asc" }, { createdAt: "asc" }],
@@ -69,14 +85,25 @@ export default async function EntriesPage({
       include: { patient: { select: { name: true } }, professional: { select: { name: true } }, category: { select: { name: true } } },
     }),
     db.financialEntry.count({ where }),
-    db.financialEntry.groupBy({ by: ["status"], where: base, _sum: { amountCents: true, paidAmountCents: true } }),
-    db.financialEntry.aggregate({ where: { AND: [base, { status: "PENDING", dueDate: { lt: today } }] }, _sum: { amountCents: true } }),
+    db.financialEntry.groupBy({ by: ["status"], where: baseFiltered, _sum: { amountCents: true, paidAmountCents: true } }),
+    db.financialEntry.aggregate({ where: { AND: [baseFiltered, { status: "PENDING", dueDate: { lt: today } }] }, _sum: { amountCents: true } }),
     // pacientes são milhares: o filtro busca ao digitar; só o já escolhido vem agora. Favorecidos (poucos) vêm todos.
     income
       ? Promise.resolve([] as { id: string; name: string }[])
       : db.professional.findMany({ where: { active: true }, orderBy: { name: "asc" }, select: { id: true, name: true } }),
     income && partyId ? db.patient.findUnique({ where: { id: partyId }, select: { id: true, name: true } }) : null,
+    // resumo da folha em aberto: por mês e item (profissionais, INSS, nota)
+    hidePayroll
+      ? db.financialEntry.groupBy({
+          by: ["payrollMonth", "payrollItem"],
+          where: { kind: "EXPENSE", status: "PENDING", payrollItem: { not: null } },
+          _sum: { amountCents: true },
+          _count: { _all: true },
+          _min: { dueDate: true },
+        })
+      : Promise.resolve([]),
   ]);
+  const payrollMonths = [...new Set(payrollOpen.map((g) => g.payrollMonth!))].sort();
 
   const pending = byStatus.find((s) => s.status === "PENDING")?._sum.amountCents ?? 0;
   const paid = byStatus.find((s) => s.status === "PAID")?._sum.paidAmountCents ?? 0;
@@ -98,11 +125,68 @@ export default async function EntriesPage({
         }
       />
 
+      {!income && <PayablesTabs current="contas" />}
+
       <div className="mb-4 grid gap-3 sm:grid-cols-3">
         <Stat label="Em aberto" value={formatMoney(pending)} tone="warn" />
         <Stat label="Vencido" value={formatMoney(overdue)} tone={overdue > 0 ? "bad" : "default"} />
         <Stat label={income ? "Recebido" : "Pago"} value={formatMoney(paid)} tone="good" />
       </div>
+
+      {payrollMonths.length > 0 && (
+        <div className="card mb-4 p-4">
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <h2 className="text-sm">Folha de pagamento em aberto</h2>
+            <Link href="/financeiro/folha" className="text-sm text-brand-700 hover:underline">Abrir a folha</Link>
+          </div>
+          <div className="table-wrap">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>Folha</th>
+                  <th>Vencimento</th>
+                  <th className="text-right">{payrollItemLabels.PAY}</th>
+                  <th className="text-right">{payrollItemLabels.INSS}</th>
+                  <th className="text-right">{payrollItemLabels.INVOICE_TAX}</th>
+                  <th className="text-right">Total</th>
+                </tr>
+              </thead>
+              <tbody>
+                {payrollMonths.map((m) => {
+                  const of = (item: string) => payrollOpen.find((g) => g.payrollMonth === m && g.payrollItem === item);
+                  const pay = of("PAY");
+                  const inss = of("INSS");
+                  const nota = of("INVOICE_TAX");
+                  const due = payrollOpen
+                    .filter((g) => g.payrollMonth === m)
+                    .map((g) => g._min.dueDate!)
+                    .sort((a, b) => +a - +b)[0];
+                  const sum = [pay, inss, nota].reduce((acc, g) => acc + (g?._sum.amountCents ?? 0), 0);
+                  return (
+                    <tr key={m}>
+                      <td>
+                        <Link href={`/financeiro/folha?month=${m}`} className="font-medium text-brand-800 hover:underline">
+                          {monthLabel(m)}
+                        </Link>
+                      </td>
+                      <td className="whitespace-nowrap">{formatDate(due)}</td>
+                      <td className="text-right tabular-nums">
+                        {pay ? `${formatMoney(pay._sum.amountCents ?? 0)} (${pay._count._all})` : "—"}
+                      </td>
+                      <td className="text-right tabular-nums">{inss ? formatMoney(inss._sum.amountCents ?? 0) : "—"}</td>
+                      <td className="text-right tabular-nums">{nota ? formatMoney(nota._sum.amountCents ?? 0) : "—"}</td>
+                      <td className="text-right font-semibold tabular-nums">{formatMoney(sum)}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          <p className="mt-2 text-xs text-muted">
+            As contas de cada profissional ficam na Folha de pagamento; INSS e nota aparecem também na lista abaixo.
+          </p>
+        </div>
+      )}
 
       <FilterBar action={`/financeiro/${slug}`}>
         {income ? (
@@ -117,6 +201,7 @@ export default async function EntriesPage({
           <input name="q" defaultValue={q} className="input" placeholder="Buscar…" />
         </FilterField>
         <PeriodFilter from={from} to={to} />
+        {income && <AbaFilter value={aba} />}
         <StatusFilter
           value={status}
           options={[
@@ -175,7 +260,7 @@ export default async function EntriesPage({
       )}
       <Pagination
         page={page} pageSize={PAGE_SIZE} total={total} basePath={`/financeiro/${slug}`}
-        params={{ status, from, to, q, party: partyId }}
+        params={{ status, from, to, q, party: partyId, aba }}
       />
     </>
   );

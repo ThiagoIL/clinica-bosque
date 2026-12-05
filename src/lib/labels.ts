@@ -1,6 +1,6 @@
 import type {
   AccountType, AppointmentStatus, BillingMode, EngagementStatus, EntryKind, EntryStatus,
-  AttendanceKind, CancelParty, PaymentMethod, Recurrence, RepeatEnd, Sex, StockMovementType, UserRole,
+  AttendanceKind, CancelParty, DreGroup, PayType, PayrollItem, PaymentMethod, Recurrence, RepeatEnd, Sex, StockMovementType, UserRole,
 } from "@/generated/prisma/enums";
 
 export const sexLabels: Record<Sex, string> = { FEMALE: "Feminino", MALE: "Masculino", OTHER: "Outro" };
@@ -67,6 +67,19 @@ export const accountTypeLabels: Record<AccountType, string> = { CASH: "Caixa", B
 
 export const stockMovementLabels: Record<StockMovementType, string> = {
   IN: "Entrada", OUT: "Saída", ADJUSTMENT: "Ajuste",
+};
+
+export const payTypeLabels: Record<PayType, string> = {
+  HOURLY: "Por hora", PER_SESSION: "Por atendimento", MONTHLY: "Valor fixo mensal",
+};
+
+export const payrollItemLabels: Record<PayrollItem, string> = {
+  PAY: "Profissionais", INSS: "INSS", INVOICE_TAX: "Nota fiscal",
+};
+
+export const dreGroupLabels: Record<DreGroup, string> = {
+  REVENUE: "Receita", DEDUCTION: "Deduções e impostos", SERVICE_COST: "Custo dos atendimentos (profissionais)",
+  EXPENSE: "Despesas operacionais", FINANCIAL: "Resultado financeiro",
 };
 
 export const UF = ["AC","AL","AP","AM","BA","CE","DF","ES","GO","MA","MT","MS","MG","PA","PB","PR","PE","PI","RJ","RN","RS","RO","RR","SC","SP","SE","TO"];

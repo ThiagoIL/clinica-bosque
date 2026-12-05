@@ -4,11 +4,12 @@ import { z } from "zod";
 import { db } from "@/lib/db";
 import { runAction } from "@/lib/action";
 import {
-  UserError, checkbox, digits, email, optional, optionalDate, optionalId, parseForm, required,
+  UserError, checkbox, digits, email, optional, optionalDate, optionalEnum, optionalId, optionalMoney, parseForm, required,
   type FormState,
 } from "@/lib/form";
 import { isValidCpf } from "@/lib/cpf";
 import { dateOnly } from "@/lib/dates";
+import { parseMoney } from "@/lib/money";
 
 const schema = z.object({
   id: z.string().optional(),
@@ -84,5 +85,53 @@ export async function deleteProfessional(_: FormState, formData: FormData): Prom
     }
     await db.professional.delete({ where: { id } });
     return { redirectTo: "/profissionais" };
+  });
+}
+
+const paySchema = z.object({
+  id: z.string().min(1),
+  payType: optionalEnum(["HOURLY", "PER_SESSION", "MONTHLY"] as const),
+  payRate: optionalMoney(),
+  withholdsInss: checkbox(),
+  issuesInvoice: checkbox(),
+});
+
+/**
+ * Aba Financeiro do profissional: forma de pagamento, valor padrão e valores por serviço (campos rate_<serviceId>).
+ * Usado na Folha de pagamento.
+ */
+export async function saveProfessionalPay(_: FormState, formData: FormData): Promise<FormState> {
+  const parsed = parseForm(paySchema, formData);
+  if (parsed.state) return parsed.state;
+  const { id, payType, payRate, withholdsInss, issuesInvoice } = parsed.data;
+
+  const rates: { serviceId: string; rateCents: number }[] = [];
+  const errors: Record<string, string> = {};
+  for (const [key, value] of formData.entries()) {
+    if (!key.startsWith("rate_") || typeof value !== "string" || !value.trim()) continue;
+    const cents = parseMoney(value);
+    if (cents === null || cents < 0) errors[key] = "Valor inválido";
+    else if (cents > 0) rates.push({ serviceId: key.slice(5), rateCents: cents });
+  }
+  if (Object.keys(errors).length) return { error: "Confira os valores por serviço.", fieldErrors: errors };
+  if (payType === "MONTHLY" && !payRate) {
+    return { error: "Informe o valor mensal.", fieldErrors: { payRate: "Obrigatório para valor fixo mensal" } };
+  }
+
+  return runAction("FINANCEIRO", formData, async () => {
+    if (!(await db.professional.findUnique({ where: { id }, select: { id: true } }))) {
+      throw new UserError("Profissional não encontrado.");
+    }
+    await db.$transaction([
+      db.professional.update({
+        where: { id },
+        data: { payType, payRateCents: payType ? payRate : null, withholdsInss, issuesInvoice },
+      }),
+      db.professionalRate.deleteMany({ where: { professionalId: id } }),
+      ...(payType && payType !== "MONTHLY"
+        ? [db.professionalRate.createMany({ data: rates.map((r) => ({ ...r, professionalId: id })) })]
+        : []),
+    ]);
+    return { success: "Dados financeiros salvos. Eles valem para a folha a partir de agora (gere a folha de novo para atualizar as contas em aberto)." };
   });
 }

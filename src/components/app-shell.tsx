@@ -35,9 +35,9 @@ const NAV: NavGroup[] = [
     title: "Financeiro",
     icon: Wallet,
     items: [
+      { href: "/financeiro/painel", label: "Painel financeiro", access: "FINANCEIRO" },
       { href: "/financeiro/receber", label: "Contas a receber", access: "FINANCEIRO" },
       { href: "/financeiro/pagar", label: "Contas a pagar", access: "FINANCEIRO" },
-      { href: "/financeiro/extrato", label: "Extrato", access: "FINANCEIRO" },
       { href: "/financeiro/fluxo", label: "Fluxo de caixa", access: "FINANCEIRO" },
       { href: "/financeiro/contas", label: "Contas e categorias", access: "FINANCEIRO" },
     ],
@@ -107,8 +107,10 @@ export function AppShell({ children, footer, access }: { children: ReactNode; fo
   const current = moduleForPath(pathname);
   const readOnly = !!current && current !== "ADMIN" && access.levels[current] === "VIEW";
 
+  // a Folha de pagamento é uma aba de Contas a pagar
   const isActive = (href: string) =>
-    href === "/" ? pathname === "/" : pathname === href || pathname.startsWith(`${href}/`);
+    (href === "/financeiro/pagar" && pathname.startsWith("/financeiro/folha")) ||
+    (href === "/" ? pathname === "/" : pathname === href || pathname.startsWith(`${href}/`));
   const shortcuts = SHORTCUTS.filter(canSee).slice(0, 4);
 
   // Categorias abertas: a da tela atual abre sozinha; as demais o usuário abre e fecha.

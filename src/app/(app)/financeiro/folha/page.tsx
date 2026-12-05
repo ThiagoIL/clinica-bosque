@@ -1,0 +1,254 @@
+import Link from "next/link";
+import { ChevronLeft, ChevronRight } from "lucide-react";
+import { formatMoney, centsToInput } from "@/lib/money";
+import { payTypeLabels } from "@/lib/labels";
+import { getAccess } from "@/lib/auth";
+import { levelOf } from "@/lib/access";
+import {
+  computePayroll, currentMonth, formatHours, isMonthString, monthLabel, monthRange, payrollDueDate, percent, shiftMonth,
+  type PayrollRow,
+} from "@/lib/payroll";
+import { formatDate } from "@/lib/dates";
+import { ActionForm, FormActions, FormGrid, SubmitButton, TextField } from "@/components/ui/form-kit";
+import { Badge, Card, EmptyState, PageHeader, Stat, param } from "@/components/ui/primitives";
+import { PayablesTabs } from "@/components/payables-tabs";
+import { generatePayroll, saveFinanceSettings } from "./actions";
+
+export const metadata = { title: "Folha de pagamento" };
+
+/**
+ * Folha de pagamento do mês: o que cada profissional tem a receber pelos atendimentos com o paciente presente
+ * (ou pelo valor mensal), com nota 5% e INSS 11%, mais as contas avulsas do favorecido no mês.
+ */
+export default async function PayrollPage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
+  const sp = await searchParams;
+  const raw = param(sp.month);
+  const month = isMonthString(raw) ? raw : currentMonth();
+  const access = await getAccess();
+  const canEdit = levelOf(access, "FINANCEIRO") === "EDIT";
+
+  const payroll = await computePayroll(month);
+  const { rows, totals, settings, entries } = payroll;
+  const { first, last } = monthRange(month);
+  const due = payrollDueDate(month, settings.payrollDueDay);
+  const payEntries = entries.filter((e) => e.item === "PAY");
+  const inssEntry = entries.find((e) => e.item === "INSS");
+  const invoiceEntry = entries.find((e) => e.item === "INVOICE_TAX");
+  const pending = rows.filter((r) => r.netCents > 0 && (!r.payEntry || r.payEntry.amountCents !== r.netCents) && r.payEntry?.status !== "PAID").length;
+
+  return (
+    <>
+      <PageHeader
+        title="Contas a pagar"
+        description="Folha de pagamento: profissionais (por hora, por atendimento ou mensal), terceiros, nota e INSS."
+      />
+      <PayablesTabs current="folha" />
+
+      <div className="mb-4 flex flex-wrap items-center gap-2">
+        <Link href={`/financeiro/folha?month=${shiftMonth(month, -1)}`} className="btn btn-outline btn-sm" aria-label="Mês anterior">
+          <ChevronLeft className="size-4" />
+        </Link>
+        <form action="/financeiro/folha" method="get" className="flex items-center gap-2">
+          <input type="month" name="month" defaultValue={month} className="input w-44" aria-label="Mês da folha" />
+          <button type="submit" className="btn btn-outline btn-sm">Ver</button>
+        </form>
+        <Link href={`/financeiro/folha?month=${shiftMonth(month, 1)}`} className="btn btn-outline btn-sm" aria-label="Próximo mês">
+          <ChevronRight className="size-4" />
+        </Link>
+        <span className="ml-2 text-sm text-muted">
+          Atendimentos com o paciente presente de {formatDate(first)} a {formatDate(last)} · contas vencem em {formatDate(due)}
+        </span>
+      </div>
+
+      <div className="mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+        <Stat label="Bruto dos profissionais" value={formatMoney(totals.grossCents)} />
+        <Stat label={`Nota (${percent(settings.invoiceRateBp)})`} value={formatMoney(totals.invoiceCents)} hint="custo da clínica" />
+        <Stat label={`INSS (${percent(settings.inssRateBp)})`} value={formatMoney(totals.inssCents)} hint="retido dos profissionais" />
+        <Stat label="Outros pagamentos" value={formatMoney(totals.otherCents)} hint="contas avulsas no mês" />
+        <Stat label="Total a pagar" value={formatMoney(totals.totalCents)} tone="warn" />
+      </div>
+
+      {canEdit && rows.length > 0 && (
+        <Card className="mb-4">
+          <ActionForm action={generatePayroll} className="flex flex-wrap items-center gap-3">
+            <input type="hidden" name="month" value={month} />
+            <div className="min-w-0 flex-1 text-sm">
+              <p className="font-medium">
+                {payEntries.length === 0
+                  ? `As contas da folha ${monthLabel(month)} ainda não foram geradas.`
+                  : pending > 0
+                    ? `${pending} profissional(is) com valor diferente da conta gerada (ou sem conta).`
+                    : `Contas da folha ${monthLabel(month)} em dia.`}
+              </p>
+              <p className="text-xs text-muted">
+                Gera uma conta a pagar por profissional (valor líquido), uma de INSS e uma de nota do mês. Pode gerar de
+                novo quando entrar algum atendimento: as contas em aberto são atualizadas e as pagas não mudam.
+              </p>
+            </div>
+            <SubmitButton>{payEntries.length === 0 ? "Gerar contas a pagar" : "Atualizar contas"}</SubmitButton>
+          </ActionForm>
+        </Card>
+      )}
+
+      {rows.length === 0 ? (
+        <EmptyState
+          title="Nada na folha deste mês"
+          description="Entram os profissionais com forma de pagamento configurada (Profissionais › Financeiro) e atendimentos com o paciente presente, além das contas avulsas dos favorecidos."
+        />
+      ) : (
+        <div className="table-wrap">
+          <table className="table">
+            <thead>
+              <tr>
+                <th>Nome</th>
+                <th>Pagamento</th>
+                <th className="text-right">Valor</th>
+                <th className="text-right">Quant. no mês</th>
+                <th className="text-right">Bruto</th>
+                <th className="text-right">Nota ({percent(settings.invoiceRateBp)})</th>
+                <th className="text-right">INSS ({percent(settings.inssRateBp)})</th>
+                <th>Profissão</th>
+                <th className="text-right">Outros</th>
+                <th className="text-right">Total a pagar</th>
+                <th>Conta</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <Row key={r.professional.id} r={r} first={first} last={last} />
+              ))}
+            </tbody>
+            <tfoot>
+              <tr className="font-semibold">
+                <td colSpan={4}>Total</td>
+                <td className="text-right tabular-nums">{formatMoney(totals.grossCents)}</td>
+                <td className="text-right tabular-nums">{formatMoney(totals.invoiceCents)}</td>
+                <td className="text-right tabular-nums">{formatMoney(totals.inssCents)}</td>
+                <td />
+                <td className="text-right tabular-nums">{formatMoney(totals.otherCents)}</td>
+                <td className="text-right tabular-nums">{formatMoney(totals.totalCents)}</td>
+                <td />
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+      )}
+
+      {(inssEntry || invoiceEntry) && (
+        <p className="mt-3 text-sm text-muted">
+          Contas do mês em Contas a pagar:{" "}
+          {inssEntry && (
+            <Link href={`/financeiro/pagar/${inssEntry.id}`} className="text-brand-700 hover:underline">
+              INSS {formatMoney(inssEntry.amountCents)} ({inssEntry.status === "PAID" ? "paga" : "em aberto"})
+            </Link>
+          )}
+          {inssEntry && invoiceEntry && " · "}
+          {invoiceEntry && (
+            <Link href={`/financeiro/pagar/${invoiceEntry.id}`} className="text-brand-700 hover:underline">
+              Nota {formatMoney(invoiceEntry.amountCents)} ({invoiceEntry.status === "PAID" ? "paga" : "em aberto"})
+            </Link>
+          )}
+        </p>
+      )}
+
+      <details className="card mt-6 p-5">
+        <summary className="cursor-pointer text-sm font-medium">Parâmetros da folha</summary>
+        <p className="mb-4 mt-2 text-xs text-muted">
+          INSS = {percent(settings.inssRateBp)} do salário-base ({formatMoney(settings.inssBaseCents)}), limitado ao bruto do
+          profissional, descontado do valor a pagar. Nota = {percent(settings.invoiceRateBp)} do bruto, custo da clínica.
+          Quem desconta INSS e quem emite nota é marcado no cadastro do profissional.
+        </p>
+        <ActionForm action={saveFinanceSettings}>
+          <FormGrid cols={4}>
+            <TextField name="inssBase" label="Salário-base do INSS (R$)" inputMode="decimal" required defaultValue={centsToInput(settings.inssBaseCents)} />
+            <TextField name="inssRate" label="INSS (%)" type="number" min={0} max={100} required defaultValue={settings.inssRateBp / 100} />
+            <TextField name="invoiceRate" label="Nota (%)" type="number" min={0} max={100} required defaultValue={settings.invoiceRateBp / 100} />
+            <TextField name="payrollDueDay" label="Dia do pagamento (mês seguinte)" type="number" min={1} max={31} required defaultValue={settings.payrollDueDay} />
+          </FormGrid>
+          {canEdit && (
+            <FormActions>
+              <SubmitButton>Salvar parâmetros</SubmitButton>
+            </FormActions>
+          )}
+        </ActionForm>
+      </details>
+    </>
+  );
+}
+
+function Row({ r, first, last }: { r: PayrollRow; first: string; last: string }) {
+  const p = r.professional;
+  const hourly = r.payType === "HOURLY";
+  const rates = r.lines.map((l) => formatMoney(l.rateCents)).join(" / ");
+  const quantity = r.payType === "MONTHLY"
+    ? "mensal"
+    : hourly
+      ? r.lines.map((l) => formatHours(l.quantity)).join(" + ") || formatHours(r.minutes)
+      : r.lines.map((l) => String(l.quantity)).join(" + ") || String(r.sessions);
+  const sessionsHref = `/atendimento?professionalId=${p.id}&from=${first}&to=${last}&status=COMPLETED`;
+  return (
+    <tr>
+      <td>
+        <Link href={`/profissionais?edit=${p.id}&aba=financeiro`} className="font-medium text-brand-800 hover:underline">
+          {p.name}
+        </Link>
+        {r.unpriced > 0 && (
+          <p className="text-xs text-amber-700">
+            {r.unpriced} atendimento(s) sem valor definido
+          </p>
+        )}
+      </td>
+      <td>{r.payType ? payTypeLabels[r.payType] : <span className="text-muted">—</span>}</td>
+      <td className="text-right tabular-nums">{rates || "—"}</td>
+      <td className="text-right tabular-nums">
+        {r.sessions > 0 ? (
+          <Link href={sessionsHref} className="text-brand-700 hover:underline" title={`${r.sessions} atendimento(s) com o paciente presente`}>
+            {quantity}
+          </Link>
+        ) : (
+          quantity || "—"
+        )}
+      </td>
+      <td className="text-right tabular-nums">{r.grossCents ? formatMoney(r.grossCents) : "—"}</td>
+      <td className="text-right tabular-nums">{r.invoiceCents ? formatMoney(r.invoiceCents) : "—"}</td>
+      <td className="text-right tabular-nums">{r.inssCents ? formatMoney(r.inssCents) : "—"}</td>
+      <td>{p.role ?? p.specialty ?? "—"}</td>
+      <td className="text-right tabular-nums">
+        {r.otherCents ? (
+          <Link
+            href={`/financeiro/pagar?party=${p.id}&from=${first}&to=${last}&status=all`}
+            className="text-brand-700 hover:underline"
+          >
+            {formatMoney(r.otherCents)}
+          </Link>
+        ) : (
+          "—"
+        )}
+      </td>
+      <td className="text-right font-semibold tabular-nums">{formatMoney(r.totalCents)}</td>
+      <td>
+        {r.payEntry ? (
+          <Link href={`/financeiro/pagar/${r.payEntry.id}`} className="hover:underline">
+            {r.payEntry.status === "PAID" ? (
+              <Badge tone="green">Paga</Badge>
+            ) : r.payEntry.amountCents !== r.netCents ? (
+              <Badge tone="amber">Desatualizada</Badge>
+            ) : (
+              <Badge tone="blue">Em aberto</Badge>
+            )}
+          </Link>
+        ) : r.netCents > 0 ? (
+          <span className="text-xs text-muted">não gerada</span>
+        ) : (
+          <span className="text-muted">—</span>
+        )}
+      </td>
+    </tr>
+  );
+}
+
+export const dynamic = "force-dynamic";

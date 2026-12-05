@@ -6,9 +6,9 @@ const DEFAULT_CATEGORIES = [
   { name: "Atendimentos", kind: "INCOME" },
   { name: "Outras receitas", kind: "INCOME" },
   { name: "Aluguel", kind: "EXPENSE" },
-  { name: "Salários e repasses", kind: "EXPENSE" },
+  { name: "Salários e repasses", kind: "EXPENSE", dreGroup: "SERVICE_COST" },
   { name: "Materiais e estoque", kind: "EXPENSE" },
-  { name: "Impostos e taxas", kind: "EXPENSE" },
+  { name: "Impostos e taxas", kind: "EXPENSE", dreGroup: "DEDUCTION" },
   { name: "Serviços (água, luz, internet)", kind: "EXPENSE" },
   { name: "Outras despesas", kind: "EXPENSE" },
 ] as const;

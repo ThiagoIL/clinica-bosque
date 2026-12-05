@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { db } from "@/lib/db";
 import { formatMoney, centsToInput } from "@/lib/money";
-import { accountTypeLabels, entryKindLabels, optionsOf } from "@/lib/labels";
+import { accountTypeLabels, dreGroupLabels, entryKindLabels, optionsOf } from "@/lib/labels";
 import { ActionForm, CheckboxField, FormActions, FormGrid, SelectField, SubmitButton, TextField } from "@/components/ui/form-kit";
 import { Badge, Card, LinkButton, PageHeader, param } from "@/components/ui/primitives";
 import { saveAccount, saveCategory } from "./actions";
@@ -96,6 +96,11 @@ export default async function AccountsPage({
                     name="kind" label="Tipo" required allowEmpty={false}
                     options={optionsOf(entryKindLabels)} defaultValue={editingCategory?.kind ?? "EXPENSE"}
                   />
+                  <SelectField
+                    name="dreGroup" label="Linha do DRE" placeholder="Automática (receita / despesa operacional)"
+                    options={optionsOf(dreGroupLabels)} defaultValue={editingCategory?.dreGroup ?? ""}
+                    hint="Onde a categoria entra no DRE do Painel financeiro"
+                  />
                   <CheckboxField name="active" label="Categoria ativa" defaultChecked={editingCategory?.active ?? true} />
                 </FormGrid>
                 <FormActions>
@@ -107,7 +112,7 @@ export default async function AccountsPage({
           )}
           <div className="table-wrap">
             <table className="table">
-              <thead><tr><th>Nome</th><th>Tipo</th><th /></tr></thead>
+              <thead><tr><th>Nome</th><th>Tipo</th><th>DRE</th><th /></tr></thead>
               <tbody>
                 {categories.map((c) => (
                   <tr key={c.id}>
@@ -116,6 +121,9 @@ export default async function AccountsPage({
                     </td>
                     <td>
                       <Badge tone={c.kind === "INCOME" ? "green" : "amber"}>{entryKindLabels[c.kind]}</Badge>
+                    </td>
+                    <td className="text-sm text-muted">
+                      {dreGroupLabels[c.dreGroup ?? (c.kind === "INCOME" ? "REVENUE" : "EXPENSE")]}
                     </td>
                     <td className="text-right">
                       <Link href={`/financeiro/contas?category=${c.id}`} className="text-sm text-brand-700 hover:underline">Editar</Link>

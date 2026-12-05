@@ -65,7 +65,9 @@ enum AppointmentStatus {
   NO_SHOW
 }
 
-/** Quem cancelou um atendimento (informativo; o status continua CANCELED). */
+/**
+ * Quem cancelou um atendimento (informativo; o status continua CANCELED).
+ */
 enum CancelParty {
   PATIENT
   PROFESSIONAL
@@ -105,6 +107,35 @@ enum StockMovementType {
   ADJUSTMENT
 }
 
+/// Como o profissional é remunerado na Folha de pagamento.
+enum PayType {
+  /// por hora atendida (duração dos atendimentos com o paciente presente)
+  HOURLY
+  /// por atendimento com o paciente presente
+  PER_SESSION
+  /// valor fixo mensal (salário)
+  MONTHLY
+}
+
+/// Conta a pagar gerada pela Folha de pagamento.
+enum PayrollItem {
+  /// valor líquido do profissional (bruto - INSS)
+  PAY
+  /// INSS retido dos profissionais no mês (uma conta para todos)
+  INSS
+  /// nota fiscal (5% do bruto) do mês (uma conta para todos)
+  INVOICE_TAX
+}
+
+/// Linha do DRE em que entram as contas da categoria.
+enum DreGroup {
+  REVENUE
+  DEDUCTION
+  SERVICE_COST
+  EXPENSE
+  FINANCIAL
+}
+
 // ───────────────────────── Acesso ─────────────────────────
 
 model User {
@@ -122,12 +153,12 @@ model User {
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
 
-  accessProfile AccessProfile? @relation(fields: [accessProfileId], references: [id], onDelete: SetNull)
-  professional  Professional?  @relation(fields: [professionalId], references: [id], onDelete: SetNull)
-  notes         PatientNote[]
-  evolutions    Evolution[]    @relation("EvolutionAuthor")
-  evolutionEdits Evolution[]   @relation("EvolutionUpdatedBy")
-  statusChanges Appointment[]  @relation("AppointmentStatusBy")
+  accessProfile  AccessProfile? @relation(fields: [accessProfileId], references: [id], onDelete: SetNull)
+  professional   Professional?  @relation(fields: [professionalId], references: [id], onDelete: SetNull)
+  notes          PatientNote[]
+  evolutions     Evolution[]    @relation("EvolutionAuthor")
+  evolutionEdits Evolution[]    @relation("EvolutionUpdatedBy")
+  statusChanges  Appointment[]  @relation("AppointmentStatusBy")
 }
 
 /// Perfil de acesso: nível por módulo ({ "PACIENTES": "EDIT", "AGENDA": "VIEW", ... }; ausente = sem acesso).
@@ -201,14 +232,14 @@ model Patient {
   state         String?
 
   // Familiar / responsável
-  guardianName                String?
-  guardianRelationship        String?
-  guardianCpf                 String?
-  guardianPhone               String?
-  guardianEmail               String?
-  emergencyContactName        String?
+  guardianName                 String?
+  guardianRelationship         String?
+  guardianCpf                  String?
+  guardianPhone                String?
+  guardianEmail                String?
+  emergencyContactName         String?
   emergencyContactRelationship String?
-  emergencyContactPhone       String?
+  emergencyContactPhone        String?
 
   naturalness String?
   education   String?
@@ -218,14 +249,14 @@ model Patient {
   healthInsuranceNumber String?
 
   // Anamnese: campos próprios + formulário estruturado (JSON, ver src/lib/anamnesis.ts)
-  anamnesis             Json?
-  bloodType             String?
-  allergies             String?
-  medications           String?
-  chronicConditions     String?
-  surgeries             String?
-  diagnosis             String?
-  healthNotes           String?
+  anamnesis         Json?
+  bloodType         String?
+  allergies         String?
+  medications       String?
+  chronicConditions String?
+  surgeries         String?
+  diagnosis         String?
+  healthNotes       String?
 
   // Dados financeiros
   billingName            String?
@@ -268,13 +299,13 @@ model PatientPhoto {
 
 /// Documento anexado ao paciente, guardado no próprio banco (o disco do container não é persistente).
 model PatientFile {
-  id         String   @id @default(cuid())
-  patientId  String
-  fileName   String
-  mimeType   String
-  sizeBytes  Int
-  data       Bytes
-  createdAt  DateTime @default(now())
+  id        String   @id @default(cuid())
+  patientId String
+  fileName  String
+  mimeType  String
+  sizeBytes Int
+  data      Bytes
+  createdAt DateTime @default(now())
 
   patient Patient @relation(fields: [patientId], references: [id], onDelete: Cascade)
 
@@ -358,10 +389,19 @@ model Professional {
   /// Atende pacientes (aparece na agenda e nos lançamentos). Desmarcado = só favorecido de contratos e contas a pagar.
   attends        Boolean   @default(true)
   active         Boolean   @default(true)
+  /// Remuneração na Folha de pagamento (vazio = não entra no cálculo automático).
+  payType        PayType?
+  /// Valor padrão: por hora, por atendimento ou mensal, conforme payType (valores por serviço em ProfessionalRate).
+  payRateCents   Int?
+  /// Desconta INSS (11% sobre o salário-base configurado) do valor a pagar.
+  withholdsInss  Boolean   @default(false)
+  /// Emite nota fiscal: a clínica tem o custo de 5% do bruto (não sai do valor do profissional).
+  issuesInvoice  Boolean   @default(false)
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
 
-  specialty    Specialty?    @relation(fields: [specialtyId], references: [id], onDelete: Restrict)
+  specialty    Specialty?          @relation(fields: [specialtyId], references: [id], onDelete: Restrict)
+  rates        ProfessionalRate[]
   user         User?
   engagements  Engagement[]
   appointments Appointment[]
@@ -377,16 +417,17 @@ model Professional {
 }
 
 model Service {
-  id                String      @id @default(cuid())
-  name              String
-  durationMinutes   Int         @default(50)
-  active            Boolean     @default(true)
-  createdAt         DateTime    @default(now())
-  updatedAt         DateTime    @updatedAt
+  id              String   @id @default(cuid())
+  name            String
+  durationMinutes Int      @default(50)
+  active          Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
 
-  prices       ServicePrice[]
-  engagements  Engagement[]
-  appointments Appointment[]
+  prices            ServicePrice[]
+  engagements       Engagement[]
+  appointments      Appointment[]
+  professionalRates ProfessionalRate[]
 }
 
 // ───────────────────────── Planos de saúde e tabela de preços ─────────────────────────
@@ -499,34 +540,34 @@ model ProfessionalEvent {
 /// O paciente não pode ter dois atendimentos ao mesmo tempo (constraint de exclusão no banco — ver migration
 /// `appointment_overlap_guard`). O profissional pode: a trava dele foi removida em `allow_professional_overlap`.
 model Appointment {
-  id             String            @id @default(cuid())
-  engagementId   String?
-  sequence       Int?
-  patientId      String
-  professionalId String
-  serviceId      String?
-  startsAt       DateTime
-  endsAt         DateTime
-  status         AppointmentStatus @default(SCHEDULED)
-  priceCents     Int               @default(0)
+  id                String            @id @default(cuid())
+  engagementId      String?
+  sequence          Int?
+  patientId         String
+  professionalId    String
+  serviceId         String?
+  startsAt          DateTime
+  endsAt            DateTime
+  status            AppointmentStatus @default(SCHEDULED)
+  priceCents        Int               @default(0)
   /// Horário bloqueado: o sistema não deixa marcar outro atendimento do mesmo profissional sobre este.
   exclusive         Boolean           @default(false)
-  notes          String?
-  canceledReason String?
-  canceledBy     CancelParty?
+  notes             String?
+  canceledReason    String?
+  canceledBy        CancelParty?
   /// Usuário que informou a situação por último (e quando).
   statusChangedById String?
   statusChangedAt   DateTime?
-  createdAt      DateTime          @default(now())
-  updatedAt      DateTime          @updatedAt
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
 
-  engagement   Engagement?      @relation(fields: [engagementId], references: [id], onDelete: SetNull)
-  statusChangedBy User?         @relation("AppointmentStatusBy", fields: [statusChangedById], references: [id], onDelete: SetNull)
-  patient      Patient          @relation(fields: [patientId], references: [id], onDelete: Restrict)
-  professional Professional     @relation(fields: [professionalId], references: [id], onDelete: Restrict)
-  service      Service?         @relation(fields: [serviceId], references: [id], onDelete: SetNull)
-  entries      FinancialEntry[]
-  evolution    Evolution?
+  engagement      Engagement?      @relation(fields: [engagementId], references: [id], onDelete: SetNull)
+  statusChangedBy User?            @relation("AppointmentStatusBy", fields: [statusChangedById], references: [id], onDelete: SetNull)
+  patient         Patient          @relation(fields: [patientId], references: [id], onDelete: Restrict)
+  professional    Professional     @relation(fields: [professionalId], references: [id], onDelete: Restrict)
+  service         Service?         @relation(fields: [serviceId], references: [id], onDelete: SetNull)
+  entries         FinancialEntry[]
+  evolution       Evolution?
 
   @@index([startsAt])
   @@index([professionalId, startsAt])
@@ -551,12 +592,40 @@ model FinancialCategory {
   id        String    @id @default(cuid())
   name      String
   kind      EntryKind
+  /// Linha do DRE (vazio = receita para INCOME, despesa operacional para EXPENSE).
+  dreGroup  DreGroup?
   active    Boolean   @default(true)
   createdAt DateTime  @default(now())
 
   entries FinancialEntry[]
 
   @@unique([name, kind])
+}
+
+/// Valor que o profissional recebe por um serviço específico (substitui o valor padrão do cadastro).
+model ProfessionalRate {
+  id             String @id @default(cuid())
+  professionalId String
+  serviceId      String
+  rateCents      Int
+
+  professional Professional @relation(fields: [professionalId], references: [id], onDelete: Cascade)
+  service      Service      @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+
+  @@unique([professionalId, serviceId])
+}
+
+/// Parâmetros da Folha de pagamento (registro único).
+model FinanceSettings {
+  id            String   @id @default("singleton")
+  /// Base do INSS dos profissionais (salário mínimo): 11% dela é o desconto, limitado a 11% do bruto.
+  inssBaseCents Int      @default(162100)
+  /// Percentuais em centésimos de ponto (1100 = 11%).
+  inssRateBp    Int      @default(1100)
+  invoiceRateBp Int      @default(500)
+  /// Dia do mês seguinte em que vencem as contas da folha.
+  payrollDueDay Int      @default(5)
+  updatedAt     DateTime @updatedAt
 }
 
 enum ContractStatus {
@@ -582,7 +651,7 @@ model Contract {
   createdAt      DateTime       @default(now())
   updatedAt      DateTime       @updatedAt
 
-  professional Professional    @relation(fields: [professionalId], references: [id], onDelete: Restrict)
+  professional Professional   @relation(fields: [professionalId], references: [id], onDelete: Restrict)
   files        ContractFile[]
 
   @@index([status, endDate])
@@ -624,38 +693,42 @@ model FinancialEntry {
   appointmentId     String?
   installmentNumber Int?
   installmentTotal  Int?
+  /// Conta gerada pela Folha de pagamento: mês ("2026-11") e o que ela paga.
+  payrollMonth      String?
+  payrollItem       PayrollItem?
   notes             String?
   createdAt         DateTime       @default(now())
   updatedAt         DateTime       @updatedAt
 
-  account     FinancialAccount?  @relation(fields: [accountId], references: [id], onDelete: SetNull)
-  category    FinancialCategory? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
-  patient     Patient?           @relation(fields: [patientId], references: [id], onDelete: SetNull)
-  professional Professional?     @relation(fields: [professionalId], references: [id], onDelete: SetNull)
-  engagement  Engagement?        @relation(fields: [engagementId], references: [id], onDelete: SetNull)
-  appointment Appointment?       @relation(fields: [appointmentId], references: [id], onDelete: SetNull)
-  movement    StockMovement?
+  account      FinancialAccount?  @relation(fields: [accountId], references: [id], onDelete: SetNull)
+  category     FinancialCategory? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  patient      Patient?           @relation(fields: [patientId], references: [id], onDelete: SetNull)
+  professional Professional?      @relation(fields: [professionalId], references: [id], onDelete: SetNull)
+  engagement   Engagement?        @relation(fields: [engagementId], references: [id], onDelete: SetNull)
+  appointment  Appointment?       @relation(fields: [appointmentId], references: [id], onDelete: SetNull)
+  movement     StockMovement?
 
   @@index([kind, status, dueDate])
   @@index([accountId, paidOn])
   @@index([patientId])
+  @@index([payrollMonth])
 }
 
 // ───────────────────────── Estoque ─────────────────────────
 
 model StockItem {
-  id           String   @id @default(cuid())
-  name         String
-  sku          String?  @unique
-  unit         String   @default("un")
-  category     String?
-  minQuantity  Int      @default(0)
-  quantity     Int      @default(0)
-  costCents    Int      @default(0)
-  notes        String?
-  active       Boolean  @default(true)
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  id          String   @id @default(cuid())
+  name        String
+  sku         String?  @unique
+  unit        String   @default("un")
+  category    String?
+  minQuantity Int      @default(0)
+  quantity    Int      @default(0)
+  costCents   Int      @default(0)
+  notes       String?
+  active      Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
 
   movements StockMovement[]
   prices    ProductPrice[]
@@ -664,22 +737,22 @@ model StockItem {
 }
 
 model StockMovement {
-  id            String            @id @default(cuid())
-  itemId        String
-  type          StockMovementType
+  id             String            @id @default(cuid())
+  itemId         String
+  type           StockMovementType
   /// Variação com sinal: entrada positiva, saída negativa.
-  quantity      Int
-  balanceAfter  Int
-  unitCostCents Int?
+  quantity       Int
+  balanceAfter   Int
+  unitCostCents  Int?
   professionalId String?
-  entryId       String?           @unique
-  reason        String?
-  occurredOn    DateTime          @db.Date
-  createdAt     DateTime          @default(now())
+  entryId        String?           @unique
+  reason         String?
+  occurredOn     DateTime          @db.Date
+  createdAt      DateTime          @default(now())
 
-  item     StockItem        @relation(fields: [itemId], references: [id], onDelete: Cascade)
-  professional Professional?    @relation(fields: [professionalId], references: [id], onDelete: SetNull)
-  entry    FinancialEntry?  @relation(fields: [entryId], references: [id], onDelete: SetNull)
+  item         StockItem       @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  professional Professional?   @relation(fields: [professionalId], references: [id], onDelete: SetNull)
+  entry        FinancialEntry? @relation(fields: [entryId], references: [id], onDelete: SetNull)
 
   @@index([itemId, occurredOn])
 }
