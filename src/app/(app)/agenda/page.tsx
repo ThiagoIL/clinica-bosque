@@ -553,7 +553,7 @@ function TimeGrid({
               className={clsx("border-l border-line px-2 py-2 text-center text-xs", d === today && "bg-brand-50")}
             >
               <span className="block uppercase tracking-wide text-muted">{weekdayShort(d)}</span>
-              <span className={clsx("text-sm font-semibold", d === today && "text-brand-700")}>{Number(d.slice(8))}</span>
+              <span className={clsx("text-sm font-semibold tabular-nums", d === today && "text-brand-700")}>{formatDate(d).slice(0, 5)}</span>
             </Link>
           ))}
         </div>
