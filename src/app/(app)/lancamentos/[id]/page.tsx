@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { db } from "@/lib/db";
 import { formatDate, formatDateTime } from "@/lib/dates";
 import { formatMoney } from "@/lib/money";
-import { WEEKDAY_OPTIONS, appointmentStatusLabel, attendanceKindLabels, billingModeLabels, engagementStatusLabels, recurrenceLabels } from "@/lib/labels";
+import { WEEKDAY_OPTIONS, appointmentStatusLabel, attendanceKindLabels, billingModeLabels, engagementStatusLabels, ownershipLabels, recurrenceLabels } from "@/lib/labels";
 import { appointmentTone, engagementTone, entryDisplayStatus } from "@/lib/status";
 import { ActionForm, ConfirmSubmit } from "@/components/ui/form-kit";
 import { Badge, Card, LinkButton, PageHeader } from "@/components/ui/primitives";
@@ -82,10 +82,17 @@ export default async function EngagementPage({ params }: { params: Promise<{ id:
                 <span className="block text-xs text-muted">até {formatDate(engagement.untilDate)}</span>
               )}
             </Info>
-            <Info label="Sessões">{engagement.quantity} × {formatMoney(engagement.unitPriceCents)}</Info>
+            <Info label="Atendimento">{ownershipLabels[engagement.ownership]}</Info>
+            <Info label="Sessões">
+              {engagement.billingMode === "MONTHLY"
+                ? `${engagement.quantity} · mensalidade de ${formatMoney(engagement.unitPriceCents)}`
+                : `${engagement.quantity} × ${formatMoney(engagement.unitPriceCents)}`}
+            </Info>
             <Info label="Desconto">{formatMoney(engagement.discountCents)}</Info>
             <Info label="Total"><strong>{formatMoney(engagement.totalCents)}</strong></Info>
-            <Info label="Cobrança">{billingModeLabels[engagement.billingMode]}</Info>
+            <Info label="Cobrança">
+              {engagement.ownership === "PROFESSIONAL" ? "Paga direto ao profissional" : billingModeLabels[engagement.billingMode]}
+            </Info>
           </dl>
           {engagement.notes && <p className="mt-4 whitespace-pre-wrap text-sm text-muted">{engagement.notes}</p>}
         </Card>

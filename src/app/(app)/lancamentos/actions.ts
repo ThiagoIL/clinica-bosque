@@ -20,6 +20,7 @@ const createSchema = z.object({
   serviceId: selectId("o serviço"),
   kind: requiredEnum(["CONSULTATION", "RETURN", "SESSION"], "Tipo do atendimento"),
   aba: checkbox(),
+  ownership: requiredEnum(["CLINIC", "PROFESSIONAL"], "De quem é o atendimento"),
   exclusive: checkbox(),
   unitPrice: money("Valor unitário", { allowZero: true }),
   discount: optionalMoney(),
@@ -36,7 +37,8 @@ const createSchema = z.object({
   startDate: dateField("Data"),
   startTime: timeField("Horário"),
   durationMinutes: integer("Duração", 5, 600),
-  billingMode: requiredEnum(["PER_SESSION", "SINGLE", "INSTALLMENTS"], "Cobrança"),
+  /** paciente ABA é sempre mensalidade; atendimento próprio não gera cobrança (o campo nem aparece) */
+  billingMode: z.enum(["PER_SESSION", "SINGLE", "INSTALLMENTS", "MONTHLY"]).optional().default("PER_SESSION"),
   installments: z
     .string()
     .optional()
@@ -87,8 +89,12 @@ export async function createEngagement(_: FormState, formData: FormData): Promis
     const quantity = dates.length;
 
     // ── valores ──
-    const gross = quantity * d.unitPrice;
-    const discount = d.discount ?? 0;
+    const own = d.ownership === "PROFESSIONAL";
+    const billingMode = d.aba ? ("MONTHLY" as const) : own || d.billingMode === "MONTHLY" ? ("PER_SESSION" as const) : d.billingMode;
+    // mensalidade: um valor fixo para cada mês que tem sessão
+    const months = [...new Set(dates.map((date) => date.slice(0, 7)))];
+    const gross = billingMode === "MONTHLY" ? months.length * d.unitPrice : quantity * d.unitPrice;
+    const discount = billingMode === "MONTHLY" ? 0 : (d.discount ?? 0);
     if (discount > gross) {
       throw new UserError("O desconto não pode ser maior que o valor total.", { discount: "Maior que o total" });
     }
@@ -126,6 +132,7 @@ export async function createEngagement(_: FormState, formData: FormData): Promis
           healthPlanId: patient.healthPlanId,
           kind: d.kind,
           aba: d.aba,
+          ownership: d.ownership,
           quantity,
           unitPriceCents: d.unitPrice,
           discountCents: discount,
@@ -135,9 +142,9 @@ export async function createEngagement(_: FormState, formData: FormData): Promis
           repeatEnd: d.recurrence === "NONE" ? "COUNT" : d.repeatEnd,
           untilDate: until ? dateOnly(until) : null,
           durationMinutes: d.durationMinutes,
-          billingMode: d.billingMode,
-          installments: d.billingMode === "INSTALLMENTS" ? d.installments : 1,
-          firstDueDate: d.billingMode === "PER_SESSION" ? null : dateOnly(d.firstDueDate ?? d.startDate),
+          billingMode,
+          installments: billingMode === "INSTALLMENTS" ? d.installments : billingMode === "MONTHLY" ? months.length : 1,
+          firstDueDate: billingMode === "PER_SESSION" ? null : dateOnly(d.firstDueDate ?? d.startDate),
           notes: d.notes,
         },
       });
@@ -159,7 +166,8 @@ export async function createEngagement(_: FormState, formData: FormData): Promis
       });
       appointments.sort((a, b) => (a.sequence ?? 0) - (b.sequence ?? 0));
 
-      if (total > 0) {
+      // atendimento do próprio profissional: o paciente paga a ele, a clínica não gera cobrança
+      if (total > 0 && !own) {
         const category = await tx.financialCategory.findFirst({ where: { name: "Atendimentos", kind: "INCOME" } });
         const common = {
           kind: "INCOME" as const,
@@ -168,7 +176,19 @@ export async function createEngagement(_: FormState, formData: FormData): Promis
           categoryId: category?.id ?? null,
         };
 
-        if (d.billingMode === "PER_SESSION") {
+        if (billingMode === "MONTHLY") {
+          const first = d.firstDueDate ?? d.startDate;
+          await tx.financialEntry.createMany({
+            data: months.map((month, i) => ({
+              ...common,
+              description: `${service.name} — mensalidade ${month.slice(5)}/${month.slice(0, 4)} — ${patient.name}`,
+              amountCents: d.unitPrice,
+              dueDate: dateOnly(addMonths(first, i)),
+              installmentNumber: i + 1,
+              installmentTotal: months.length,
+            })),
+          });
+        } else if (billingMode === "PER_SESSION") {
           await tx.financialEntry.createMany({
             data: appointments.map((a, i) => ({
               ...common,
@@ -181,7 +201,7 @@ export async function createEngagement(_: FormState, formData: FormData): Promis
               appointmentId: a.id,
             })),
           });
-        } else if (d.billingMode === "SINGLE") {
+        } else if (billingMode === "SINGLE") {
           await tx.financialEntry.create({
             data: {
               ...common,

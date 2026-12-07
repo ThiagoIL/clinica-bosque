@@ -1,6 +1,6 @@
 import type {
   AccountType, AppointmentStatus, BillingMode, EngagementStatus, EntryKind, EntryStatus,
-  AttendanceKind, CancelParty, DreGroup, PayType, PayrollItem, PaymentMethod, Recurrence, RepeatEnd, Sex, StockMovementType, UserRole,
+  AttendanceKind, CancelParty, DreGroup, PayType, PayrollItem, OwnFeeType, Ownership, PaymentMethod, Recurrence, RepeatEnd, Sex, StockMovementType, UserRole,
 } from "@/generated/prisma/enums";
 
 export const sexLabels: Record<Sex, string> = { FEMALE: "Feminino", MALE: "Masculino", OTHER: "Outro" };
@@ -34,7 +34,12 @@ export const billingModeLabels: Record<BillingMode, string> = {
   PER_SESSION: "Uma cobrança por sessão",
   SINGLE: "Cobrança única (pacote)",
   INSTALLMENTS: "Parcelado (mensal)",
+  MONTHLY: "Mensalidade fixa (pacote ABA)",
 };
+
+export const ownershipLabels: Record<Ownership, string> = { CLINIC: "Da clínica", PROFESSIONAL: "Do profissional (próprio)" };
+
+export const ownFeeTypeLabels: Record<OwnFeeType, string> = { FIXED: "Valor fixo por atendimento", PERCENT: "Percentual do valor do atendimento" };
 
 export const engagementStatusLabels: Record<EngagementStatus, string> = {
   ACTIVE: "Ativo", COMPLETED: "Concluído", CANCELED: "Cancelado",
@@ -74,7 +79,7 @@ export const payTypeLabels: Record<PayType, string> = {
 };
 
 export const payrollItemLabels: Record<PayrollItem, string> = {
-  PAY: "Profissionais", INSS: "INSS", INVOICE_TAX: "Nota fiscal",
+  PAY: "Profissionais", INSS: "INSS", INVOICE_TAX: "Nota fiscal", OWN_FEE: "Saldo de atendimentos próprios",
 };
 
 export const dreGroupLabels: Record<DreGroup, string> = {

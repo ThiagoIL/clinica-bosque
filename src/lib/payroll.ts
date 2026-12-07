@@ -4,19 +4,21 @@ import { db } from "@/lib/db";
 import { addDays, dateOnly, endOfMonth, todayString, zoned } from "@/lib/dates";
 
 /**
- * Folha de pagamento dos profissionais, calculada a partir dos atendimentos com o paciente presente:
- *  - por hora: duração de cada atendimento × valor da hora;
- *  - por atendimento: quantidade × valor por atendimento;
- *  - mensal: valor fixo.
- * O valor vem do serviço do atendimento (ProfessionalRate) ou, sem ele, do valor padrão do profissional.
- * INSS (quem tem marcado) = % sobre o salário-base, limitado ao bruto, e sai do valor do profissional.
- * Nota (quem emite) = % do bruto, custo da clínica: não sai do valor do profissional.
+ * Folha de pagamento dos profissionais, identificada pelo mês do pagamento: a folha do mês M junta os atendimentos
+ * com o paciente presente do dia 4 de M-1 ao dia 3 de M, e vence no dia 10 de M (dias configuráveis).
+ *
+ * Atendimentos DA CLÍNICA geram o bruto do profissional:
+ *  - por hora: duração × valor da hora;  - por atendimento: quantidade × valor;  - mensal: valor fixo.
+ *  O valor vem do serviço do atendimento (ProfessionalRate) ou, sem ele, do valor padrão do profissional.
+ * Descontos do bruto: nota (% do bruto, de quem emite) e INSS (valor fixo, de quem tem marcado).
+ * Atendimentos DO PROFISSIONAL: ele deve à clínica um valor fixo por atendimento ou um percentual do valor do
+ * paciente, também descontado. Se os descontos passarem do bruto, o saldo vira conta a receber.
  */
 
-export type FinanceSettingsValues = { inssBaseCents: number; inssRateBp: number; invoiceRateBp: number; payrollDueDay: number };
+export type FinanceSettingsValues = { inssCents: number; invoiceRateBp: number; periodStartDay: number; payrollDueDay: number };
 
 export const DEFAULT_FINANCE_SETTINGS: FinanceSettingsValues = {
-  inssBaseCents: 162100, inssRateBp: 1100, invoiceRateBp: 500, payrollDueDay: 5,
+  inssCents: 17831, invoiceRateBp: 500, periodStartDay: 4, payrollDueDay: 10,
 };
 
 export async function getFinanceSettings(): Promise<FinanceSettingsValues> {
@@ -26,8 +28,7 @@ export async function getFinanceSettings(): Promise<FinanceSettingsValues> {
 
 export const percent = (bp: number) => `${(bp / 100).toLocaleString("pt-BR", { maximumFractionDigits: 2 })}%`;
 
-/** "2026-11" do mês atual; aceita só o formato AAAA-MM. */
-export const currentMonth = () => todayString().slice(0, 7);
+/** Aceita só o formato AAAA-MM. */
 export const isMonthString = (v: string | undefined | null): v is string => !!v && /^\d{4}-(0[1-9]|1[0-2])$/.test(v);
 export const monthLabel = (month: string) => `${month.slice(5)}/${month.slice(0, 4)}`;
 export function shiftMonth(month: string, delta: number) {
@@ -36,12 +37,32 @@ export function shiftMonth(month: string, delta: number) {
   return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
 }
 
-/** Vencimento das contas da folha: o dia configurado do mês seguinte (ou o último dia, se o mês for menor). */
-export function payrollDueDate(month: string, dueDay: number) {
-  const next = `${shiftMonth(month, 1)}-01`;
-  const last = Number(endOfMonth(next).slice(8));
-  return dateOnly(`${next.slice(0, 8)}${String(Math.min(dueDay, last)).padStart(2, "0")}`);
+/** Folha que será paga a seguir: a deste mês até o dia do pagamento, depois a do mês que vem. */
+export function nextPayrollMonth(dueDay: number) {
+  const today = todayString();
+  return Number(today.slice(8)) <= dueDay ? today.slice(0, 7) : shiftMonth(today.slice(0, 7), 1);
 }
+
+/** Folha que está acumulando os atendimentos de hoje. */
+export function openPayrollMonth(startDay: number) {
+  const today = todayString();
+  return Number(today.slice(8)) >= startDay ? shiftMonth(today.slice(0, 7), 1) : today.slice(0, 7);
+}
+
+const dayOf = (month: string, day: number) => {
+  const last = Number(endOfMonth(`${month}-01`).slice(8));
+  return `${month}-${String(Math.min(day, last)).padStart(2, "0")}`;
+};
+
+/** Período dos atendimentos da folha do mês (padrão: 04 do mês anterior a 03 do mês). */
+export function periodRange(month: string, startDay: number) {
+  const first = dayOf(shiftMonth(month, -1), startDay);
+  const last = addDays(dayOf(month, startDay), -1);
+  return { first, last, start: zoned(first, "00:00"), end: zoned(addDays(last, 1), "00:00") };
+}
+
+/** Vencimento das contas da folha: o dia configurado do mês dela. */
+export const payrollDueDate = (month: string, dueDay: number) => dateOnly(dayOf(month, dueDay));
 
 /** "38h30" / "43h" a partir de minutos. */
 export function formatHours(minutes: number) {
@@ -62,46 +83,55 @@ export type PayrollRow = {
   grossCents: number;
   inssCents: number;
   invoiceCents: number;
-  /** bruto - INSS */
+  /** atendimentos próprios do período e a taxa devida à clínica por eles */
+  ownSessions: number;
+  ownFeeCents: number;
+  /** atendimentos próprios sem taxa definida no cadastro */
+  ownUnpriced: number;
+  /** bruto - nota - INSS - taxa dos próprios (negativo: o profissional deve à clínica) */
   netCents: number;
-  /** contas avulsas do favorecido com vencimento no mês (fora da folha) */
+  /** contas avulsas do favorecido com vencimento no período (fora da folha) */
   otherCents: number;
   totalCents: number;
   /** atendimentos sem valor definido (profissional sem forma de pagamento) */
   unpriced: number;
   payEntry: { id: string; status: string; amountCents: number } | null;
+  /** conta a receber do saldo negativo */
+  balanceEntry: { id: string; status: string; amountCents: number } | null;
 };
 
 export type Payroll = {
   month: string;
   settings: FinanceSettingsValues;
   rows: PayrollRow[];
-  totals: { grossCents: number; inssCents: number; invoiceCents: number; netCents: number; otherCents: number; totalCents: number };
+  /** totalCents soma o que a clínica paga; owedCents, o que os profissionais devem a ela */
+  totals: {
+    grossCents: number; inssCents: number; invoiceCents: number; ownFeeCents: number; otherCents: number;
+    totalCents: number; owedCents: number;
+  };
   /** contas da folha já geradas (INSS e nota são uma só para o mês) */
   entries: { id: string; item: PayrollItem; status: string; amountCents: number; professionalId: string | null }[];
 };
 
-export function monthRange(month: string) {
-  const first = `${month}-01`;
-  const last = endOfMonth(first);
-  return { first, last, start: zoned(first, "00:00"), end: zoned(addDays(last, 1), "00:00") };
-}
-
 export async function computePayroll(month: string, onlyProfessionalId?: string): Promise<Payroll> {
   const settings = await getFinanceSettings();
-  const { first, last, start, end } = monthRange(month);
+  const { first, last, start, end } = periodRange(month, settings.periodStartDay);
   const byProfessional = onlyProfessionalId ? { professionalId: onlyProfessionalId } : {};
 
   const [appointments, professionals, others, entries] = await Promise.all([
     db.appointment.findMany({
       where: { status: "COMPLETED", startsAt: { gte: start, lt: end }, ...byProfessional },
-      select: { professionalId: true, serviceId: true, startsAt: true, endsAt: true, service: { select: { name: true } } },
+      select: {
+        professionalId: true, serviceId: true, startsAt: true, endsAt: true, priceCents: true,
+        service: { select: { name: true } }, engagement: { select: { ownership: true } },
+      },
     }),
     db.professional.findMany({
       where: onlyProfessionalId ? { id: onlyProfessionalId } : {},
       select: {
         id: true, name: true, role: true, active: true, payType: true, payRateCents: true,
-        withholdsInss: true, issuesInvoice: true, specialty: { select: { name: true } },
+        withholdsInss: true, issuesInvoice: true, ownFeeType: true, ownFeeCents: true, ownFeeBp: true,
+        specialty: { select: { name: true } },
         rates: { select: { serviceId: true, rateCents: true } },
       },
     }),
@@ -114,7 +144,7 @@ export async function computePayroll(month: string, onlyProfessionalId?: string)
       _sum: { amountCents: true },
     }),
     db.financialEntry.findMany({
-      where: { kind: "EXPENSE", payrollMonth: month, payrollItem: { not: null }, status: { not: "CANCELED" } },
+      where: { payrollMonth: month, payrollItem: { not: null }, status: { not: "CANCELED" } },
       select: { id: true, payrollItem: true, status: true, amountCents: true, professionalId: true },
     }),
   ]);
@@ -125,11 +155,18 @@ export async function computePayroll(month: string, onlyProfessionalId?: string)
 
   const rows: PayrollRow[] = [];
   for (const p of professionals) {
-    const apps = appsOf.get(p.id) ?? [];
+    const all = appsOf.get(p.id) ?? [];
+    const apps = all.filter((a) => a.engagement?.ownership !== "PROFESSIONAL");
+    const ownApps = all.filter((a) => a.engagement?.ownership === "PROFESSIONAL");
     const other = otherOf.get(p.id) ?? 0;
-    const payEntry = entries.find((e) => e.payrollItem === "PAY" && e.professionalId === p.id) ?? null;
+    const entryOf = (item: PayrollItem) => {
+      const e = entries.find((x) => x.payrollItem === item && x.professionalId === p.id);
+      return e ? { id: e.id, status: e.status, amountCents: e.amountCents } : null;
+    };
+    const payEntry = entryOf("PAY");
+    const balanceEntry = entryOf("OWN_FEE");
     const monthly = p.payType === "MONTHLY" && p.active && (p.payRateCents ?? 0) > 0;
-    if (apps.length === 0 && other === 0 && !monthly && !payEntry) continue;
+    if (all.length === 0 && other === 0 && !monthly && !payEntry && !balanceEntry) continue;
 
     const rateOf = new Map(p.rates.map((r) => [r.serviceId, r.rateCents]));
     const lines = new Map<string, PayLine>();
@@ -160,11 +197,17 @@ export async function computePayroll(month: string, onlyProfessionalId?: string)
     }
     if (!p.payType && apps.length > 0) unpriced = apps.length;
 
-    const inss = p.withholdsInss && gross > 0
-      ? Math.round((Math.min(gross, settings.inssBaseCents) * settings.inssRateBp) / 10_000)
-      : 0;
+    const inss = p.withholdsInss && gross > 0 ? settings.inssCents : 0;
     const invoice = p.issuesInvoice && gross > 0 ? Math.round((gross * settings.invoiceRateBp) / 10_000) : 0;
-    const net = gross - inss;
+
+    const hasOwnFee = p.ownFeeType === "FIXED" ? !!p.ownFeeCents : p.ownFeeType === "PERCENT" ? !!p.ownFeeBp : false;
+    const ownFee = !hasOwnFee
+      ? 0
+      : ownApps.reduce(
+          (sum, a) => sum + (p.ownFeeType === "FIXED" ? p.ownFeeCents! : Math.round((a.priceCents * p.ownFeeBp!) / 10_000)),
+          0,
+        );
+    const net = gross - invoice - inss - ownFee;
     rows.push({
       professional: { id: p.id, name: p.name, role: p.role, specialty: p.specialty?.name ?? null, active: p.active },
       payType: p.payType,
@@ -174,16 +217,20 @@ export async function computePayroll(month: string, onlyProfessionalId?: string)
       grossCents: gross,
       inssCents: inss,
       invoiceCents: invoice,
+      ownSessions: ownApps.length,
+      ownFeeCents: ownFee,
+      ownUnpriced: hasOwnFee ? 0 : ownApps.length,
       netCents: net,
       otherCents: other,
       totalCents: net + other,
+      balanceEntry,
       unpriced,
-      payEntry: payEntry ? { id: payEntry.id, status: payEntry.status, amountCents: payEntry.amountCents } : null,
+      payEntry,
     });
   }
   rows.sort((a, b) => a.professional.name.localeCompare(b.professional.name, "pt-BR"));
 
-  type MoneyKey = "grossCents" | "inssCents" | "invoiceCents" | "netCents" | "otherCents" | "totalCents";
+  type MoneyKey = "grossCents" | "inssCents" | "invoiceCents" | "ownFeeCents" | "otherCents";
   const sum = (k: MoneyKey) => rows.reduce((s, r) => s + r[k], 0);
   return {
     month,
@@ -191,7 +238,9 @@ export async function computePayroll(month: string, onlyProfessionalId?: string)
     rows,
     totals: {
       grossCents: sum("grossCents"), inssCents: sum("inssCents"), invoiceCents: sum("invoiceCents"),
-      netCents: sum("netCents"), otherCents: sum("otherCents"), totalCents: sum("totalCents"),
+      ownFeeCents: sum("ownFeeCents"), otherCents: sum("otherCents"),
+      totalCents: rows.reduce((s, r) => s + Math.max(0, r.netCents) + r.otherCents, 0),
+      owedCents: rows.reduce((s, r) => s + Math.max(0, -r.netCents), 0),
     },
     entries: entries.map((e) => ({ id: e.id, item: e.payrollItem!, status: e.status, amountCents: e.amountCents, professionalId: e.professionalId })),
   };
@@ -199,6 +248,11 @@ export async function computePayroll(month: string, onlyProfessionalId?: string)
 
 /** Categoria da folha (criada na primeira vez, já no grupo certo do DRE). */
 export async function payrollCategory(tx: Prisma.TransactionClient, item: PayrollItem) {
+  if (item === "OWN_FEE") {
+    const name = "Taxa de atendimentos próprios";
+    const found = await tx.financialCategory.findUnique({ where: { name_kind: { name, kind: "INCOME" } } });
+    return found ?? tx.financialCategory.create({ data: { name, kind: "INCOME", dreGroup: "REVENUE" } });
+  }
   const def =
     item === "PAY"
       ? { name: "Salários e repasses", dreGroup: "SERVICE_COST" as const }

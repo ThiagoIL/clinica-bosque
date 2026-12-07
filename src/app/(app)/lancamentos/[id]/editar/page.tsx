@@ -2,7 +2,7 @@ import { notFound, redirect } from "next/navigation";
 import { db } from "@/lib/db";
 import { centsToInput, formatMoney } from "@/lib/money";
 import { formatDateTime } from "@/lib/dates";
-import { WEEKDAY_OPTIONS, attendanceKindLabels, billingModeLabels, optionsOf, recurrenceLabels } from "@/lib/labels";
+import { WEEKDAY_OPTIONS, attendanceKindLabels, billingModeLabels, optionsOf, ownershipLabels, recurrenceLabels } from "@/lib/labels";
 import {
   ActionForm,
   CheckboxField,
@@ -101,8 +101,9 @@ export default async function EditEngagementPage({ params }: { params: Promise<{
                 </>
               ) : (
                 <p className="rounded-lg bg-canvas px-3 py-2 text-xs text-muted sm:col-span-2">
-                  Este lançamento tem cobrança {e.billingMode === "SINGLE" ? "única" : "parcelada"}: ajuste os valores e
-                  vencimentos em <strong>Contas a receber</strong>.
+                  Este lançamento tem{" "}
+                  {e.billingMode === "MONTHLY" ? "mensalidade fixa" : e.billingMode === "SINGLE" ? "cobrança única" : "cobrança parcelada"}
+                  : ajuste os valores e vencimentos em <strong>Contas a receber</strong>.
                 </p>
               )}
               <TextareaField name="notes" label="Observações" span={2} rows={3} defaultValue={e.notes} />
@@ -132,6 +133,7 @@ export default async function EditEngagementPage({ params }: { params: Promise<{
               </div>
             )}
             {first && <div><dt className="text-xs text-muted">Período</dt><dd>{formatDateTime(first.startsAt)}{last && last !== first ? ` → ${formatDateTime(last.startsAt)}` : ""}</dd></div>}
+            <div><dt className="text-xs text-muted">Atendimento</dt><dd>{ownershipLabels[e.ownership]}</dd></div>
             <div><dt className="text-xs text-muted">Cobrança</dt><dd>{billingModeLabels[e.billingMode]} · total {formatMoney(e.totalCents)}</dd></div>
             <div><dt className="text-xs text-muted">Cobranças já pagas</dt><dd>{paid} (nunca são alteradas)</dd></div>
           </dl>

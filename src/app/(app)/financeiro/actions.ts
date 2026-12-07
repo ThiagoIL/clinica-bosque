@@ -97,7 +97,7 @@ export async function updateEntry(_: FormState, formData: FormData): Promise<For
         dueDate: dateOnly(d.dueDate),
         categoryId: d.categoryId,
         patientId: entry.kind === "INCOME" ? d.patientId : null,
-        professionalId: entry.kind === "EXPENSE" ? d.professionalId : null,
+        professionalId: entry.kind === "EXPENSE" ? d.professionalId : entry.payrollItem ? entry.professionalId : null,
         notes: d.notes,
       },
     });
@@ -158,5 +158,22 @@ export async function cancelEntry(_: FormState, formData: FormData): Promise<For
     if (entry.status === "PAID") throw new UserError("Reabra o lançamento antes de cancelar.");
     await db.financialEntry.update({ where: { id: entry.id }, data: { status: "CANCELED" } });
     return { redirectTo: `/financeiro/${entry.kind === "INCOME" ? "receber" : "pagar"}` };
+  });
+}
+
+const deleteSchema = z.object({ id: selectId("o lançamento"), redirect: z.string().optional() });
+
+/** Apaga a conta de vez (inclusive paga: ela sai do fluxo de caixa e do saldo). */
+export async function deleteEntry(_: FormState, formData: FormData): Promise<FormState> {
+  const parsed = parseForm(deleteSchema, formData);
+  if (parsed.state) return parsed.state;
+  const { id, redirect } = parsed.data;
+  return runAction("FINANCEIRO", formData, async () => {
+    const entry = await db.financialEntry.findUnique({ where: { id }, select: { kind: true } });
+    if (!entry) throw new UserError("Lançamento não encontrado.");
+    await db.financialEntry.delete({ where: { id } });
+    return redirect
+      ? { redirectTo: `/financeiro/${entry.kind === "INCOME" ? "receber" : "pagar"}` }
+      : { success: "Conta apagada." };
   });
 }

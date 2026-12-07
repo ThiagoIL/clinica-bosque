@@ -19,7 +19,7 @@ import {
   TextareaField,
 } from "@/components/ui/form-kit";
 import { Badge, Card, PageHeader } from "@/components/ui/primitives";
-import { cancelEntry, reopenEntry, settleEntry, updateEntry } from "../../actions";
+import { cancelEntry, deleteEntry, reopenEntry, settleEntry, updateEntry } from "../../actions";
 
 export const metadata = { title: "Lançamento financeiro" };
 
@@ -153,6 +153,18 @@ export default async function EntryPage({ params }: { params: Promise<{ kind: st
               </ActionForm>
             </Card>
           )}
+
+          <Card title="Apagar">
+            <p className="mb-3 text-sm text-muted">
+              Remove a conta de vez, sem histórico.
+              {entry.status === "PAID" && " Como está paga, sai também do fluxo de caixa e do saldo."}
+            </p>
+            <ActionForm action={deleteEntry}>
+              <input type="hidden" name="id" value={entry.id} />
+              <input type="hidden" name="redirect" value="1" />
+              <ConfirmSubmit message="Apagar esta conta? Não dá para desfazer.">Apagar conta</ConfirmSubmit>
+            </ActionForm>
+          </Card>
         </div>
       </div>
     </>

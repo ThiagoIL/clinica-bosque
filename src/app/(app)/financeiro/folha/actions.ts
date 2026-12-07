@@ -35,8 +35,9 @@ export async function generatePayroll(_: FormState, formData: FormData): Promise
     await db.$transaction(async (tx) => {
       /** Cria, atualiza ou remove a conta da folha conforme o valor; conta paga fica como está. */
       async function sync(item: PayrollItem, professionalId: string | null, amountCents: number, description: string, notes: string | null) {
+        const kind = item === "OWN_FEE" ? ("INCOME" as const) : ("EXPENSE" as const);
         const existing = await tx.financialEntry.findFirst({
-          where: { kind: "EXPENSE", payrollMonth: month, payrollItem: item, professionalId, status: { not: "CANCELED" } },
+          where: { kind, payrollMonth: month, payrollItem: item, professionalId, status: { not: "CANCELED" } },
         });
         if (existing && existing.status === "PAID") {
           if (existing.amountCents !== amountCents) locked += 1;
@@ -54,7 +55,7 @@ export async function generatePayroll(_: FormState, formData: FormData): Promise
           const category = await payrollCategory(tx, item);
           await tx.financialEntry.create({
             data: {
-              kind: "EXPENSE", payrollMonth: month, payrollItem: item, professionalId, categoryId: category.id,
+              kind, payrollMonth: month, payrollItem: item, professionalId, categoryId: category.id,
               amountCents, description, notes, dueDate,
             },
           });
@@ -65,7 +66,7 @@ export async function generatePayroll(_: FormState, formData: FormData): Promise
       const selected = only ? payroll.rows.filter((r) => r.professional.id === only) : payroll.rows;
       if (only && selected.length === 0) throw new UserError("Este profissional não tem nada na folha deste mês.");
       // quem entra no INSS e na nota do mês
-      const included = only ? payroll.rows.filter((r) => r.professional.id === only || r.payEntry) : payroll.rows;
+      const included = only ? payroll.rows.filter((r) => r.professional.id === only || r.payEntry || r.balanceEntry) : payroll.rows;
 
       for (const r of selected) {
         const detail = r.lines
@@ -79,12 +80,16 @@ export async function generatePayroll(_: FormState, formData: FormData): Promise
           .join(" + ");
         const notes = [
           detail && `Bruto ${formatMoney(r.grossCents)} (${detail})`,
-          r.inssCents > 0 && `INSS retido ${formatMoney(r.inssCents)}`,
+          r.invoiceCents > 0 && `Nota ${formatMoney(r.invoiceCents)}`,
+          r.inssCents > 0 && `INSS ${formatMoney(r.inssCents)}`,
+          r.ownFeeCents > 0 && `Taxa de ${r.ownSessions} atend. próprio(s) ${formatMoney(r.ownFeeCents)}`,
         ].filter(Boolean).join(" · ") || null;
         await sync("PAY", r.professional.id, r.netCents, `Folha ${label} — ${r.professional.name}`, notes);
+        // descontos maiores que o bruto: o saldo é cobrado do profissional
+        await sync("OWN_FEE", r.professional.id, -r.netCents, `Folha ${label} — saldo a receber de ${r.professional.name}`, notes);
       }
       await sync("INSS", null, included.reduce((s, r) => s + r.inssCents, 0), `INSS dos profissionais — folha ${label}`, null);
-      await sync("INVOICE_TAX", null, included.reduce((s, r) => s + r.invoiceCents, 0), `Nota fiscal (5%) — folha ${label}`, null);
+      await sync("INVOICE_TAX", null, included.reduce((s, r) => s + r.invoiceCents, 0), `Nota fiscal dos profissionais — folha ${label}`, null);
     });
 
     if (created + updated === 0 && locked === 0) return { success: "A folha já estava em dia: nada mudou." };
@@ -98,9 +103,9 @@ export async function generatePayroll(_: FormState, formData: FormData): Promise
 }
 
 const settingsSchema = z.object({
-  inssBase: money("Salário-base do INSS"),
-  inssRate: integer("% do INSS", 0, 100),
+  inss: money("INSS"),
   invoiceRate: integer("% da nota", 0, 100),
+  periodStartDay: integer("Dia inicial do período", 1, 28),
   payrollDueDay: integer("Dia do pagamento", 1, 31),
 });
 
@@ -109,7 +114,7 @@ export async function saveFinanceSettings(_: FormState, formData: FormData): Pro
   if (parsed.state) return parsed.state;
   const d = parsed.data;
   return runAction("FINANCEIRO", formData, async () => {
-    const data = { inssBaseCents: d.inssBase, inssRateBp: d.inssRate * 100, invoiceRateBp: d.invoiceRate * 100, payrollDueDay: d.payrollDueDay };
+    const data = { inssCents: d.inss, invoiceRateBp: d.invoiceRate * 100, periodStartDay: d.periodStartDay, payrollDueDay: d.payrollDueDay };
     await db.financeSettings.upsert({ where: { id: "singleton" }, update: data, create: { id: "singleton", ...data } });
     return { success: "Parâmetros da folha salvos. Gere a folha de novo para atualizar as contas em aberto." };
   });

@@ -49,6 +49,21 @@ enum BillingMode {
   PER_SESSION
   SINGLE
   INSTALLMENTS
+  /// Mensalidade fixa (pacote ABA): um valor por mês enquanto houver sessões.
+  MONTHLY
+}
+
+/// De quem é o atendimento: da clínica (o paciente paga a clínica) ou do próprio profissional
+/// (o paciente paga o profissional, que deve uma taxa à clínica, descontada na folha).
+enum Ownership {
+  CLINIC
+  PROFESSIONAL
+}
+
+/// Taxa que o profissional paga à clínica por atendimento próprio.
+enum OwnFeeType {
+  FIXED
+  PERCENT
 }
 
 enum EngagementStatus {
@@ -125,6 +140,8 @@ enum PayrollItem {
   INSS
   /// nota fiscal (5% do bruto) do mês (uma conta para todos)
   INVOICE_TAX
+  /// Saldo que o profissional deve à clínica (taxas maiores que o valor a receber): conta a receber.
+  OWN_FEE
 }
 
 /// Linha do DRE em que entram as contas da categoria.
@@ -393,10 +410,15 @@ model Professional {
   payType        PayType?
   /// Valor padrão: por hora, por atendimento ou mensal, conforme payType (valores por serviço em ProfessionalRate).
   payRateCents   Int?
-  /// Desconta INSS (11% sobre o salário-base configurado) do valor a pagar.
+  /// Desconta o INSS (valor fixo configurado) do valor a pagar.
   withholdsInss  Boolean   @default(false)
-  /// Emite nota fiscal: a clínica tem o custo de 5% do bruto (não sai do valor do profissional).
+  /// Emite nota fiscal: 5% do bruto, descontados do valor do profissional.
   issuesInvoice  Boolean   @default(false)
+  /// Atendimentos próprios: quanto paga à clínica por atendimento (valor fixo) ou percentual do valor do paciente.
+  ownFeeType     OwnFeeType?
+  ownFeeCents    Int?
+  /// Percentual em centésimos de ponto (3000 = 30%).
+  ownFeeBp       Int?
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
 
@@ -503,6 +525,7 @@ model Engagement {
   status          EngagementStatus @default(ACTIVE)
   /// Paciente ABA: os atendimentos do lançamento aparecem com um cérebro na agenda e entram no filtro ABA.
   aba             Boolean          @default(false)
+  ownership       Ownership        @default(CLINIC)
   notes           String?
   createdAt       DateTime         @default(now())
   updatedAt       DateTime         @updatedAt
@@ -617,15 +640,16 @@ model ProfessionalRate {
 
 /// Parâmetros da Folha de pagamento (registro único).
 model FinanceSettings {
-  id            String   @id @default("singleton")
-  /// Base do INSS dos profissionais (salário mínimo): 11% dela é o desconto, limitado a 11% do bruto.
-  inssBaseCents Int      @default(162100)
-  /// Percentuais em centésimos de ponto (1100 = 11%).
-  inssRateBp    Int      @default(1100)
-  invoiceRateBp Int      @default(500)
-  /// Dia do mês seguinte em que vencem as contas da folha.
-  payrollDueDay Int      @default(5)
-  updatedAt     DateTime @updatedAt
+  id             String   @id @default("singleton")
+  /// INSS descontado de cada profissional marcado: valor fixo.
+  inssCents      Int      @default(17831)
+  /// Percentual da nota em centésimos de ponto (500 = 5%).
+  invoiceRateBp  Int      @default(500)
+  /// A folha do mês M vai deste dia do mês anterior até a véspera dele no mês M.
+  periodStartDay Int      @default(4)
+  /// Dia do mês M em que vencem as contas da folha.
+  payrollDueDay  Int      @default(10)
+  updatedAt      DateTime @updatedAt
 }
 
 enum ContractStatus {
@@ -693,7 +717,7 @@ model FinancialEntry {
   appointmentId     String?
   installmentNumber Int?
   installmentTotal  Int?
-  /// Conta gerada pela Folha de pagamento: mês ("2026-11") e o que ela paga.
+  /// Conta gerada pela Folha de pagamento: mês do pagamento ("2026-12") e o que ela paga.
   payrollMonth      String?
   payrollItem       PayrollItem?
   notes             String?

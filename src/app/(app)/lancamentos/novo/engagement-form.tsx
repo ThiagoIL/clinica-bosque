@@ -9,7 +9,7 @@ import { LinkButton } from "@/components/ui/primitives";
 import {
   MAX_OCCURRENCES, endOfMonth, formatDate, occurrenceDates, weekdayName, type RecurrenceKind,
 } from "@/lib/dates";
-import { WEEKDAY_OPTIONS, attendanceKindLabels, billingModeLabels, optionsOf, recurrenceLabels, repeatEndLabels } from "@/lib/labels";
+import { WEEKDAY_OPTIONS, attendanceKindLabels, billingModeLabels, optionsOf, ownershipLabels, recurrenceLabels, repeatEndLabels } from "@/lib/labels";
 import { centsToInput, formatMoney, parseMoney } from "@/lib/money";
 import type { AsyncOption } from "@/components/async-search-select";
 import { createEngagement } from "../actions";
@@ -49,12 +49,17 @@ export function EngagementForm({ defaultPatient, professionals, services, plans,
   const [untilDate, setUntilDate] = useState("");
   const [untilMonth, setUntilMonth] = useState("");
   const [billingMode, setBillingMode] = useState("PER_SESSION");
+  const [aba, setAba] = useState(false);
+  const [ownership, setOwnership] = useState("CLINIC");
+  const own = ownership === "PROFESSIONAL";
 
   const plan = plans.find((p) => p.id === patientPlanId) ?? plans.find((p) => p.isDefault);
   const service = services.find((s) => s.id === serviceId);
 
   /** Sugere o valor da tabela de preços do plano do paciente (ou do Particular, se o plano não tiver). */
-  function suggestPrice(svc: ServiceOption | undefined, pat: { planId: string | null } | undefined) {
+  function suggestPrice(svc: ServiceOption | undefined, pat: { planId: string | null } | undefined, monthly = aba) {
+    // a mensalidade ABA não vem da tabela de preços por sessão: fica o que foi digitado
+    if (monthly) return;
     if (!svc) {
       setUnitPrice("");
       setPriceNote("");
@@ -105,7 +110,8 @@ export function EngagementForm({ defaultPatient, professionals, services, plans,
   const qty = dates.length;
   const unit = parseMoney(unitPrice) ?? 0;
   const disc = parseMoney(discount) ?? 0;
-  const total = Math.max(0, qty * unit - disc);
+  const months = new Set(dates.map((d) => d.slice(0, 7))).size;
+  const total = aba ? months * unit : Math.max(0, qty * unit - disc);
   const usesWeekdays = recurrence === "DAILY" || recurrence === "WEEKLY" || recurrence === "BIWEEKLY";
 
   const toggleWeekday = (d: number) => setWeekdays((cur) => (cur.includes(d) ? cur.filter((x) => x !== d) : [...cur, d]));
@@ -133,7 +139,23 @@ export function EngagementForm({ defaultPatient, professionals, services, plans,
             name="serviceId" label="Serviço" required value={serviceId} onChange={onServiceChange} span={2}
             options={services.map((s) => ({ value: s.id, label: s.name }))}
           />
-          <CheckboxField name="aba" label="Paciente ABA" hint="Aparece com um cérebro na agenda e no filtro ABA" />
+          <SelectField
+            name="ownership" label="De quem é o atendimento" required allowEmpty={false}
+            options={optionsOf(ownershipLabels)} value={ownership} onChange={setOwnership}
+          />
+          <div
+            onChange={(e) => {
+              const checked = (e.target as HTMLInputElement).checked;
+              setAba(checked);
+              if (checked) {
+                setUnitPrice("");
+                setPriceNote("");
+              } else suggestPrice(service, patientId ? { planId: patientPlanId } : undefined, false);
+            }}
+            className="flex items-end"
+          >
+            <CheckboxField name="aba" label="Paciente ABA" hint="Pacote com mensalidade fixa; cérebro na agenda" />
+          </div>
           <CheckboxField
             name="exclusive" label="Bloquear este horário"
             hint="Ninguém poderá marcar outro atendimento deste profissional em cima destas sessões"
@@ -244,27 +266,43 @@ export function EngagementForm({ defaultPatient, professionals, services, plans,
 
       <div className="card p-5">
         <h2 className="mb-4 text-sm">Valores e cobrança</h2>
+        {own && (
+          <p className="mb-4 rounded-lg bg-accent-50 px-3 py-2 text-xs text-accent-700">
+            Atendimento <strong>do profissional</strong>: o paciente paga direto a ele e não é gerada conta a receber. A taxa
+            da clínica (cadastro do profissional) é descontada na folha. O valor abaixo é a base da taxa em percentual.
+          </p>
+        )}
         <FormGrid cols={4}>
           <TextField
-            name="unitPrice" label="Valor por sessão (R$)" required inputMode="decimal"
-            value={unitPrice} onChange={setUnitPrice} hint={priceNote || undefined}
+            name="unitPrice" label={aba ? "Mensalidade (R$)" : "Valor por sessão (R$)"} required inputMode="decimal"
+            value={unitPrice} onChange={setUnitPrice} hint={aba ? "Valor fixo por mês" : priceNote || undefined}
           />
-          <TextField name="discount" label="Desconto total (R$)" inputMode="decimal" value={discount} onChange={setDiscount} />
+          {!aba && (
+            <TextField name="discount" label="Desconto total (R$)" inputMode="decimal" value={discount} onChange={setDiscount} />
+          )}
           <div className="flex flex-col justify-end">
-            <span className="label">Total ({qty} sessão{qty === 1 ? "" : "ões"})</span>
+            <span className="label">
+              Total ({aba ? `${months} ${months === 1 ? "mês" : "meses"}` : `${qty} ${qty === 1 ? "sessão" : "sessões"}`})
+            </span>
             <p className="rounded-lg bg-brand-50 px-3 py-2 text-sm font-semibold tabular-nums text-brand-800">
               {formatMoney(total)}
             </p>
           </div>
           <div />
-          <SelectField
-            name="billingMode" label="Como cobrar" required allowEmpty={false} span={2}
-            options={optionsOf(billingModeLabels)} value={billingMode} onChange={setBillingMode}
-          />
-          {billingMode !== "PER_SESSION" && (
-            <TextField name="firstDueDate" label="Primeiro vencimento" type="date" hint="Em branco: data da 1ª sessão" />
+          {!own && !aba && (
+            <SelectField
+              name="billingMode" label="Como cobrar" required allowEmpty={false} span={2}
+              options={optionsOf(billingModeLabels).filter((o) => o.value !== "MONTHLY")}
+              value={billingMode} onChange={setBillingMode}
+            />
           )}
-          {billingMode === "INSTALLMENTS" && (
+          {!own && (aba || billingMode !== "PER_SESSION") && (
+            <TextField
+              name="firstDueDate" label="Primeiro vencimento" type="date"
+              hint={aba ? "Os demais vencem no mesmo dia dos meses seguintes" : "Em branco: data da 1ª sessão"}
+            />
+          )}
+          {!own && !aba && billingMode === "INSTALLMENTS" && (
             <TextField name="installments" label="Nº de parcelas" type="number" min={1} max={60} defaultValue={1} />
           )}
         </FormGrid>

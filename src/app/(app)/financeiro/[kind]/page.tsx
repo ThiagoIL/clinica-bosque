@@ -14,6 +14,10 @@ import { AbaFilter, PatientFilter, PeriodFilter, ProfessionalFilter, StatusFilte
 import { PayablesTabs } from "@/components/payables-tabs";
 import { monthLabel } from "@/lib/payroll";
 import { payrollItemLabels } from "@/lib/labels";
+import { getAccess } from "@/lib/auth";
+import { levelOf } from "@/lib/access";
+import { DeleteButton } from "@/components/ui/form-kit";
+import { deleteEntry } from "../actions";
 
 const PAGE_SIZE = 25;
 
@@ -33,6 +37,7 @@ export default async function EntriesPage({
   const kind = kindFromSlug(slug);
   if (!kind) notFound();
   const income = kind === "INCOME";
+  const canEdit = levelOf(await getAccess(), "FINANCEIRO") === "EDIT";
 
   const sp = await searchParams;
   const status = param(sp.status) ?? "open";
@@ -242,9 +247,19 @@ export default async function EntriesPage({
                       )}
                     </td>
                     <td className="text-right">
-                      <Link href={`/financeiro/${slug}/${e.id}`} className="text-sm text-brand-700 hover:underline">
-                        {e.status === "PENDING" ? (income ? "Receber" : "Pagar") : "Abrir"}
-                      </Link>
+                      <span className="inline-flex flex-wrap items-center justify-end gap-x-3">
+                        <Link href={`/financeiro/${slug}/${e.id}`} className="text-sm text-brand-700 hover:underline">
+                          {e.status === "PENDING" ? (income ? "Receber" : "Pagar") : "Abrir"}
+                        </Link>
+                        {canEdit && (
+                          <DeleteButton
+                            action={deleteEntry} id={e.id}
+                            message={`Apagar a conta “${e.description}” (${formatMoney(e.amountCents)})?${e.status === "PAID" ? " Ela está paga e sairá do fluxo de caixa e do saldo." : ""} Não dá para desfazer.`}
+                          >
+                            Apagar
+                          </DeleteButton>
+                        )}
+                      </span>
                     </td>
                   </tr>
                 );

@@ -94,6 +94,8 @@ const paySchema = z.object({
   payRate: optionalMoney(),
   withholdsInss: checkbox(),
   issuesInvoice: checkbox(),
+  ownFeeType: optionalEnum(["FIXED", "PERCENT"] as const),
+  ownFee: z.string().optional(),
 });
 
 /**
@@ -103,7 +105,18 @@ const paySchema = z.object({
 export async function saveProfessionalPay(_: FormState, formData: FormData): Promise<FormState> {
   const parsed = parseForm(paySchema, formData);
   if (parsed.state) return parsed.state;
-  const { id, payType, payRate, withholdsInss, issuesInvoice } = parsed.data;
+  const { id, payType, payRate, withholdsInss, issuesInvoice, ownFeeType, ownFee } = parsed.data;
+
+  let ownFeeCents: number | null = null;
+  let ownFeeBp: number | null = null;
+  if (ownFeeType === "FIXED") {
+    ownFeeCents = parseMoney(ownFee ?? "");
+    if (!ownFeeCents || ownFeeCents < 0) return { error: "Informe o valor por atendimento próprio.", fieldErrors: { ownFee: "Valor inválido" } };
+  } else if (ownFeeType === "PERCENT") {
+    const pct = Number((ownFee ?? "").replace("%", "").trim().replace(",", "."));
+    if (!(pct > 0 && pct <= 100)) return { error: "Informe o percentual dos atendimentos próprios (até 100).", fieldErrors: { ownFee: "Percentual inválido" } };
+    ownFeeBp = Math.round(pct * 100);
+  }
 
   const rates: { serviceId: string; rateCents: number }[] = [];
   const errors: Record<string, string> = {};
@@ -125,7 +138,7 @@ export async function saveProfessionalPay(_: FormState, formData: FormData): Pro
     await db.$transaction([
       db.professional.update({
         where: { id },
-        data: { payType, payRateCents: payType ? payRate : null, withholdsInss, issuesInvoice },
+        data: { payType, payRateCents: payType ? payRate : null, withholdsInss, issuesInvoice, ownFeeType, ownFeeCents, ownFeeBp },
       }),
       db.professionalRate.deleteMany({ where: { professionalId: id } }),
       ...(payType && payType !== "MONTHLY"

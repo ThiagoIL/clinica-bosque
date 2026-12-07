@@ -5,8 +5,8 @@ import { payTypeLabels } from "@/lib/labels";
 import { getAccess } from "@/lib/auth";
 import { levelOf } from "@/lib/access";
 import {
-  computePayroll, currentMonth, formatHours, isMonthString, monthLabel, monthRange, payrollDueDate, percent, shiftMonth,
-  type PayrollRow,
+  computePayroll, formatHours, getFinanceSettings, isMonthString, monthLabel, nextPayrollMonth, payrollDueDate,
+  percent, periodRange, shiftMonth, type PayrollRow,
 } from "@/lib/payroll";
 import { formatDate } from "@/lib/dates";
 import { ActionForm, FormActions, FormGrid, SubmitButton, TextField } from "@/components/ui/form-kit";
@@ -28,18 +28,20 @@ export default async function PayrollPage({
 }) {
   const sp = await searchParams;
   const raw = param(sp.month);
-  const month = isMonthString(raw) ? raw : currentMonth();
+  const month = isMonthString(raw) ? raw : nextPayrollMonth((await getFinanceSettings()).payrollDueDay);
   const access = await getAccess();
   const canEdit = levelOf(access, "FINANCEIRO") === "EDIT";
 
   const payroll = await computePayroll(month);
   const { rows, totals, settings, entries } = payroll;
-  const { first, last } = monthRange(month);
+  const { first, last } = periodRange(month, settings.periodStartDay);
   const due = payrollDueDate(month, settings.payrollDueDay);
-  const payEntries = entries.filter((e) => e.item === "PAY");
   const inssEntry = entries.find((e) => e.item === "INSS");
   const invoiceEntry = entries.find((e) => e.item === "INVOICE_TAX");
-  const pending = rows.filter((r) => r.netCents > 0 && (!r.payEntry || r.payEntry.amountCents !== r.netCents) && r.payEntry?.status !== "PAID").length;
+  const pending = rows.filter((r) => {
+    const entry = r.netCents > 0 ? r.payEntry : r.balanceEntry;
+    return r.netCents !== 0 && entry?.status !== "PAID" && entry?.amountCents !== Math.abs(r.netCents);
+  }).length;
 
   return (
     <>
@@ -57,16 +59,23 @@ export default async function PayrollPage({
           <ChevronRight className="size-4" />
         </Link>
         <span className="ml-2 text-sm text-muted">
-          Atendimentos com o paciente presente de {formatDate(first)} a {formatDate(last)} · contas vencem em {formatDate(due)}
+          <strong>Pagamento em {formatDate(due)}</strong> · atendimentos com o paciente presente de {formatDate(first)} a{" "}
+          {formatDate(last)}
         </span>
       </div>
 
       <div className="mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
         <Stat label="Bruto dos profissionais" value={formatMoney(totals.grossCents)} />
-        <Stat label={`Nota (${percent(settings.invoiceRateBp)})`} value={formatMoney(totals.invoiceCents)} hint="custo da clínica" />
-        <Stat label={`INSS (${percent(settings.inssRateBp)})`} value={formatMoney(totals.inssCents)} hint="retido dos profissionais" />
-        <Stat label="Outros pagamentos" value={formatMoney(totals.otherCents)} hint="contas avulsas no mês" />
-        <Stat label="Total a pagar" value={formatMoney(totals.totalCents)} tone="warn" />
+        <Stat
+          label="Nota e INSS" value={formatMoney(totals.invoiceCents + totals.inssCents)}
+          hint="descontados dos profissionais"
+        />
+        <Stat label="Taxa dos atendimentos próprios" value={formatMoney(totals.ownFeeCents)} hint="descontada dos profissionais" />
+        <Stat label="Outros pagamentos" value={formatMoney(totals.otherCents)} hint="contas avulsas no período" />
+        <Stat
+          label="Total a pagar" value={formatMoney(totals.totalCents)} tone="warn"
+          hint={totals.owedCents ? `a receber de profissionais: ${formatMoney(totals.owedCents)}` : undefined}
+        />
       </div>
 
       {canEdit && rows.length > 0 && (
@@ -75,21 +84,22 @@ export default async function PayrollPage({
             <input type="hidden" name="month" value={month} />
             <div className="min-w-0 flex-1 text-sm">
               <p className="font-medium">
-                {payEntries.length === 0
+                {entries.length === 0
                   ? `As contas da folha ${monthLabel(month)} ainda não foram geradas.`
                   : pending > 0
                     ? `${pending} profissional(is) com valor diferente da conta gerada (ou sem conta).`
                     : `Contas da folha ${monthLabel(month)} em dia.`}
               </p>
               <p className="text-xs text-muted">
-                Gera uma conta a pagar por profissional (valor líquido), uma de INSS e uma de nota do mês. Pode gerar de
+                Gera uma conta a pagar por profissional (valor líquido), uma de INSS e uma de nota do mês. Se os descontos
+                passarem do valor, gera a conta a receber do profissional. Pode gerar de
                 novo quando entrar algum atendimento: as contas em aberto são atualizadas e as pagas não mudam.
               </p>
             </div>
             <select key={month} name="professionalId" defaultValue="" className="input w-full sm:w-64" aria-label="Profissional">
               <option value="">Todos os profissionais</option>
               {rows
-                .filter((r) => r.netCents > 0 || r.payEntry)
+                .filter((r) => r.netCents !== 0 || r.payEntry || r.balanceEntry)
                 .map((r) => (
                   <option key={r.professional.id} value={r.professional.id}>{r.professional.name}</option>
                 ))}
@@ -111,10 +121,10 @@ export default async function PayrollPage({
               <tr>
                 <th>Nome</th>
                 <th>Pagamento</th>
-                <th className="text-right">Quant.</th>
                 <th className="text-right">Bruto</th>
                 <th className="text-right">Nota ({percent(settings.invoiceRateBp)})</th>
-                <th className="text-right">INSS ({percent(settings.inssRateBp)})</th>
+                <th className="text-right">INSS</th>
+                <th className="text-right">Taxa própria</th>
                 <th className="text-right">Outros</th>
                 <th className="text-right">Total a pagar</th>
                 <th>Conta</th>
@@ -127,10 +137,11 @@ export default async function PayrollPage({
             </tbody>
             <tfoot>
               <tr className="font-semibold">
-                <td colSpan={3}>Total</td>
+                <td colSpan={2}>Total</td>
                 <td className="text-right tabular-nums">{formatMoney(totals.grossCents)}</td>
                 <td className="text-right tabular-nums">{formatMoney(totals.invoiceCents)}</td>
                 <td className="text-right tabular-nums">{formatMoney(totals.inssCents)}</td>
+                <td className="text-right tabular-nums">{formatMoney(totals.ownFeeCents)}</td>
                 <td className="text-right tabular-nums">{formatMoney(totals.otherCents)}</td>
                 <td className="text-right tabular-nums">{formatMoney(totals.totalCents)}</td>
                 <td />
@@ -160,16 +171,16 @@ export default async function PayrollPage({
       <details className="card mt-6 p-5">
         <summary className="cursor-pointer text-sm font-medium">Parâmetros da folha</summary>
         <p className="mb-4 mt-2 text-xs text-muted">
-          INSS = {percent(settings.inssRateBp)} do salário-base ({formatMoney(settings.inssBaseCents)}), limitado ao bruto do
-          profissional, descontado do valor a pagar. Nota = {percent(settings.invoiceRateBp)} do bruto, custo da clínica.
-          Quem desconta INSS e quem emite nota é marcado no cadastro do profissional.
+          INSS fixo de {formatMoney(settings.inssCents)} e nota de {percent(settings.invoiceRateBp)} do bruto, ambos
+          descontados do valor do profissional (quem desconta é marcado no cadastro dele). A folha de um mês junta os
+          atendimentos do dia {settings.periodStartDay} do mês anterior até a véspera desse dia no mês do pagamento.
         </p>
         <ActionForm action={saveFinanceSettings}>
           <FormGrid cols={4}>
-            <TextField name="inssBase" label="Salário-base do INSS (R$)" inputMode="decimal" required defaultValue={centsToInput(settings.inssBaseCents)} />
-            <TextField name="inssRate" label="INSS (%)" type="number" min={0} max={100} required defaultValue={settings.inssRateBp / 100} />
+            <TextField name="inss" label="INSS fixo (R$)" inputMode="decimal" required defaultValue={centsToInput(settings.inssCents)} />
             <TextField name="invoiceRate" label="Nota (%)" type="number" min={0} max={100} required defaultValue={settings.invoiceRateBp / 100} />
-            <TextField name="payrollDueDay" label="Dia do pagamento (mês seguinte)" type="number" min={1} max={31} required defaultValue={settings.payrollDueDay} />
+            <TextField name="periodStartDay" label="Período começa no dia" type="number" min={1} max={28} required defaultValue={settings.periodStartDay} />
+            <TextField name="payrollDueDay" label="Dia do pagamento" type="number" min={1} max={31} required defaultValue={settings.payrollDueDay} />
           </FormGrid>
           {canEdit && (
             <FormActions>
@@ -187,11 +198,13 @@ function Row({ r, first, last }: { r: PayrollRow; first: string; last: string })
   const hourly = r.payType === "HOURLY";
   const rates = r.lines.map((l) => formatMoney(l.rateCents)).join(" / ");
   const quantity = r.payType === "MONTHLY"
-    ? "mensal"
+    ? ""
     : hourly
-      ? r.lines.map((l) => formatHours(l.quantity)).join(" + ") || formatHours(r.minutes)
-      : r.lines.map((l) => String(l.quantity)).join(" + ") || String(r.sessions);
+      ? r.lines.map((l) => formatHours(l.quantity)).join(" + ")
+      : r.lines.map((l) => `${l.quantity} atend.`).join(" + ");
   const sessionsHref = `/atendimento?professionalId=${p.id}&from=${first}&to=${last}&status=COMPLETED`;
+  const entry = r.payEntry ?? r.balanceEntry;
+  const money = (cents: number) => (cents ? formatMoney(cents) : "—");
   return (
     <tr>
       <td>
@@ -199,28 +212,24 @@ function Row({ r, first, last }: { r: PayrollRow; first: string; last: string })
           {p.name}
         </Link>
         {(p.role ?? p.specialty) && <p className="text-xs text-muted">{p.role ?? p.specialty}</p>}
-        {r.unpriced > 0 && (
-          <p className="text-xs text-amber-700">
-            {r.unpriced} atendimento(s) sem valor definido
-          </p>
-        )}
+        {r.unpriced > 0 && <p className="text-xs text-amber-700">{r.unpriced} atendimento(s) sem valor definido</p>}
+        {r.ownUnpriced > 0 && <p className="text-xs text-amber-700">{r.ownUnpriced} atendimento(s) próprio(s) sem taxa definida</p>}
       </td>
       <td>
         {r.payType ? payTypeLabels[r.payType] : <span className="text-muted">—</span>}
         {rates && <p className="text-xs tabular-nums text-muted">{rates}</p>}
-      </td>
-      <td className="text-right tabular-nums">
-        {r.sessions > 0 ? (
-          <Link href={sessionsHref} className="text-brand-700 hover:underline" title={`${r.sessions} atendimento(s) com o paciente presente`}>
-            {quantity}
+        {r.sessions + r.ownSessions > 0 && (
+          <Link href={sessionsHref} className="block text-xs text-brand-700 hover:underline">
+            {[quantity || (r.sessions ? `${r.sessions} atend.` : ""), r.ownSessions ? `${r.ownSessions} próprio(s)` : ""]
+              .filter(Boolean)
+              .join(" · ")}
           </Link>
-        ) : (
-          quantity || "—"
         )}
       </td>
-      <td className="text-right tabular-nums">{r.grossCents ? formatMoney(r.grossCents) : "—"}</td>
-      <td className="text-right tabular-nums">{r.invoiceCents ? formatMoney(r.invoiceCents) : "—"}</td>
-      <td className="text-right tabular-nums">{r.inssCents ? formatMoney(r.inssCents) : "—"}</td>
+      <td className="text-right tabular-nums">{money(r.grossCents)}</td>
+      <td className="text-right tabular-nums">{money(r.invoiceCents)}</td>
+      <td className="text-right tabular-nums">{money(r.inssCents)}</td>
+      <td className="text-right tabular-nums">{money(r.ownFeeCents)}</td>
       <td className="text-right tabular-nums">
         {r.otherCents ? (
           <Link
@@ -233,19 +242,22 @@ function Row({ r, first, last }: { r: PayrollRow; first: string; last: string })
           "—"
         )}
       </td>
-      <td className="text-right font-semibold tabular-nums">{formatMoney(r.totalCents)}</td>
+      <td className={`text-right font-semibold tabular-nums ${r.totalCents < 0 ? "text-red-600" : ""}`}>
+        {formatMoney(r.totalCents)}
+        {r.netCents < 0 && <p className="text-xs font-normal">a receber</p>}
+      </td>
       <td>
-        {r.payEntry ? (
-          <Link href={`/financeiro/pagar/${r.payEntry.id}`} className="hover:underline">
-            {r.payEntry.status === "PAID" ? (
-              <Badge tone="green">Paga</Badge>
-            ) : r.payEntry.amountCents !== r.netCents ? (
+        {entry ? (
+          <Link href={`/financeiro/${r.payEntry ? "pagar" : "receber"}/${entry.id}`} className="hover:underline">
+            {entry.status === "PAID" ? (
+              <Badge tone="green">{r.payEntry ? "Paga" : "Recebida"}</Badge>
+            ) : entry.amountCents !== Math.abs(r.netCents) ? (
               <Badge tone="amber">Desatualizada</Badge>
             ) : (
-              <Badge tone="blue">Em aberto</Badge>
+              <Badge tone="blue">{r.payEntry ? "Em aberto" : "A receber"}</Badge>
             )}
           </Link>
-        ) : r.netCents > 0 ? (
+        ) : r.netCents !== 0 ? (
           <span className="text-xs text-muted">não gerada</span>
         ) : (
           <span className="text-muted">—</span>

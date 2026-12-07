@@ -1,8 +1,8 @@
 import Link from "next/link";
 import { db } from "@/lib/db";
 import { centsToInput, formatMoney } from "@/lib/money";
-import { payTypeLabels } from "@/lib/labels";
-import { computePayroll, currentMonth, formatHours, monthLabel, percent, shiftMonth } from "@/lib/payroll";
+import { ownFeeTypeLabels, payTypeLabels } from "@/lib/labels";
+import { computePayroll, formatHours, getFinanceSettings, monthLabel, openPayrollMonth, percent, shiftMonth } from "@/lib/payroll";
 import { ActionForm, CheckboxField, FormActions, FormGrid, SelectField, SubmitButton, TextField } from "@/components/ui/form-kit";
 import { Stat } from "@/components/ui/primitives";
 import { saveProfessionalPay } from "./actions";
@@ -13,13 +13,14 @@ import { ServiceRates } from "./service-rates";
  * valores diferentes por serviço, INSS/nota e o resumo da folha deste mês e do anterior.
  */
 export async function ProfessionalFinanceTab({ professionalId, canEdit }: { professionalId: string; canEdit: boolean }) {
-  const month = currentMonth();
+  const month = openPayrollMonth((await getFinanceSettings()).periodStartDay);
   const previous = shiftMonth(month, -1);
   const [p, services, now, before] = await Promise.all([
     db.professional.findUniqueOrThrow({
       where: { id: professionalId },
       select: {
         payType: true, payRateCents: true, withholdsInss: true, issuesInvoice: true,
+        ownFeeType: true, ownFeeCents: true, ownFeeBp: true,
         rates: { select: { serviceId: true, rateCents: true } },
       },
     }),
@@ -48,7 +49,9 @@ export async function ProfessionalFinanceTab({ professionalId, canEdit }: { prof
                       row.sessions ? `${row.sessions} atend.` : null,
                       row.payType === "HOURLY" && row.minutes ? formatHours(row.minutes) : null,
                       `bruto ${formatMoney(row.grossCents)}`,
-                      row.inssCents ? `INSS ${formatMoney(row.inssCents)}` : null,
+                      row.invoiceCents ? `nota −${formatMoney(row.invoiceCents)}` : null,
+                      row.inssCents ? `INSS −${formatMoney(row.inssCents)}` : null,
+                      row.ownSessions ? `${row.ownSessions} próprio(s) −${formatMoney(row.ownFeeCents)}` : null,
                       row.otherCents ? `outros ${formatMoney(row.otherCents)}` : null,
                     ].filter(Boolean).join(" · ")
                   : "nada no mês"
@@ -61,6 +64,8 @@ export async function ProfessionalFinanceTab({ professionalId, canEdit }: { prof
 
       <ActionForm action={saveProfessionalPay}>
         <input type="hidden" name="id" value={professionalId} />
+        <h3 className="mb-1 text-sm font-medium">Atendimentos da clínica: o que o profissional recebe</h3>
+        <p className="mb-3 text-xs text-muted">Do valor calculado são descontados a nota e o INSS marcados abaixo.</p>
         <FormGrid>
           <SelectField
             name="payType" label="Forma de pagamento" placeholder="Não entra na folha"
@@ -75,14 +80,14 @@ export async function ProfessionalFinanceTab({ professionalId, canEdit }: { prof
           />
           <div />
           <CheckboxField
-            name="withholdsInss" label={`Descontar INSS (${percent(settings.inssRateBp)})`}
+            name="withholdsInss" label={`Descontar INSS (${formatMoney(settings.inssCents)})`}
             defaultChecked={p.withholdsInss}
-            hint={`Sobre ${formatMoney(settings.inssBaseCents)} (limitado ao bruto), descontado do valor a pagar`}
+            hint="Valor fixo por folha, descontado do profissional"
           />
           <CheckboxField
             name="issuesInvoice" label={`Emite nota (${percent(settings.invoiceRateBp)})`}
             defaultChecked={p.issuesInvoice}
-            hint="Imposto da nota sobre o bruto, custo da clínica (não desconta do profissional)"
+            hint="Percentual sobre o bruto, descontado do profissional"
           />
         </FormGrid>
 
@@ -95,6 +100,31 @@ export async function ProfessionalFinanceTab({ professionalId, canEdit }: { prof
               .map((s) => ({ serviceId: s.id, value: centsToInput(rateOf.get(s.id)!) }))}
           />
         )}
+
+        <div className="mt-6 border-t border-line pt-4">
+          <h3 className="mb-1 text-sm font-medium">Atendimentos próprios: o que o profissional paga à clínica</h3>
+          <p className="mb-3 text-xs text-muted">
+            Para os lançamentos marcados como do profissional. O paciente paga direto a ele, e este valor é descontado na folha.
+          </p>
+          <FormGrid>
+            <SelectField
+              name="ownFeeType" label="Como é cobrado" placeholder="Não cobra"
+              options={Object.entries(ownFeeTypeLabels).map(([value, label]) => ({ value, label }))}
+              defaultValue={p.ownFeeType ?? ""}
+            />
+            <TextField
+              name="ownFee" label="Valor (R$) ou percentual (%)" inputMode="decimal"
+              defaultValue={
+                p.ownFeeType === "FIXED" && p.ownFeeCents
+                  ? centsToInput(p.ownFeeCents)
+                  : p.ownFeeType === "PERCENT" && p.ownFeeBp
+                    ? String(p.ownFeeBp / 100).replace(".", ",")
+                    : ""
+              }
+              hint="Ex.: 40,00 por atendimento, ou 30 para 30%"
+            />
+          </FormGrid>
+        </div>
 
         {canEdit && (
           <FormActions>
