@@ -104,7 +104,7 @@ export default async function PatientPage({
         </dl>
       </div>
 
-      <nav role="tablist" className="mb-5 flex gap-1 overflow-x-auto border-b border-line">
+      <nav role="tablist" className="mb-5 flex gap-1 overflow-x-auto shadow-[inset_0_-1px_0_var(--color-line)]">
         {tabs.map((t) => (
           <Link
             key={t.id}
@@ -112,7 +112,7 @@ export default async function PatientPage({
             role="tab"
             aria-selected={tab === t.id}
             className={clsx(
-              "-mb-px whitespace-nowrap border-b-2 px-4 py-2.5 text-sm font-medium transition-colors",
+              "whitespace-nowrap border-b-2 px-4 py-2.5 text-sm font-medium transition-colors",
               tab === t.id ? "border-brand-600 text-brand-700" : "border-transparent text-muted hover:text-ink",
             )}
           >
