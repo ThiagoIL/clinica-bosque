@@ -4,20 +4,25 @@ import { z } from "zod";
 import type { PayrollItem, Prisma } from "@/generated/prisma/client";
 import { db } from "@/lib/db";
 import { runAction } from "@/lib/action";
-import { integer, money, parseForm, type FormState } from "@/lib/form";
+import { integer, money, parseForm, UserError, type FormState } from "@/lib/form";
 import { formatMoney } from "@/lib/money";
 import { computePayroll, formatHours, isMonthString, monthLabel, payrollCategory, payrollDueDate } from "@/lib/payroll";
 
-const monthSchema = z.object({ month: z.string().refine(isMonthString, "Mês inválido") });
+const generateSchema = z.object({
+  month: z.string().refine(isMonthString, "Mês inválido"),
+  /** vazio = todos os profissionais */
+  professionalId: z.string().optional(),
+});
 
 /**
  * Gera (ou atualiza) as contas a pagar da folha do mês: uma por profissional com o valor líquido,
  * uma de INSS e uma de nota para o mês inteiro. Contas já pagas não mudam; as em aberto acompanham o cálculo.
+ * Escolhendo um profissional, só a conta dele é gerada; INSS e nota somam quem já tem conta no mês, mais ele.
  */
 export async function generatePayroll(_: FormState, formData: FormData): Promise<FormState> {
-  const parsed = parseForm(monthSchema, formData);
+  const parsed = parseForm(generateSchema, formData);
   if (parsed.state) return parsed.state;
-  const { month } = parsed.data;
+  const { month, professionalId: only } = parsed.data;
 
   return runAction("FINANCEIRO", formData, async () => {
     const payroll = await computePayroll(month);
@@ -57,7 +62,12 @@ export async function generatePayroll(_: FormState, formData: FormData): Promise
         }
       }
 
-      for (const r of payroll.rows) {
+      const selected = only ? payroll.rows.filter((r) => r.professional.id === only) : payroll.rows;
+      if (only && selected.length === 0) throw new UserError("Este profissional não tem nada na folha deste mês.");
+      // quem entra no INSS e na nota do mês
+      const included = only ? payroll.rows.filter((r) => r.professional.id === only || r.payEntry) : payroll.rows;
+
+      for (const r of selected) {
         const detail = r.lines
           .map((l) =>
             r.payType === "HOURLY"
@@ -73,8 +83,8 @@ export async function generatePayroll(_: FormState, formData: FormData): Promise
         ].filter(Boolean).join(" · ") || null;
         await sync("PAY", r.professional.id, r.netCents, `Folha ${label} — ${r.professional.name}`, notes);
       }
-      await sync("INSS", null, payroll.totals.inssCents, `INSS dos profissionais — folha ${label}`, null);
-      await sync("INVOICE_TAX", null, payroll.totals.invoiceCents, `Nota fiscal (5%) — folha ${label}`, null);
+      await sync("INSS", null, included.reduce((s, r) => s + r.inssCents, 0), `INSS dos profissionais — folha ${label}`, null);
+      await sync("INVOICE_TAX", null, included.reduce((s, r) => s + r.invoiceCents, 0), `Nota fiscal (5%) — folha ${label}`, null);
     });
 
     if (created + updated === 0 && locked === 0) return { success: "A folha já estava em dia: nada mudou." };

@@ -6,6 +6,7 @@ import { computePayroll, currentMonth, formatHours, monthLabel, percent, shiftMo
 import { ActionForm, CheckboxField, FormActions, FormGrid, SelectField, SubmitButton, TextField } from "@/components/ui/form-kit";
 import { Stat } from "@/components/ui/primitives";
 import { saveProfessionalPay } from "./actions";
+import { ServiceRates } from "./service-rates";
 
 /**
  * Aba Financeiro do cadastro do profissional: quanto ele recebe (por hora, por atendimento ou mensal),
@@ -86,22 +87,13 @@ export async function ProfessionalFinanceTab({ professionalId, canEdit }: { prof
         </FormGrid>
 
         {shownServices.length > 0 && (
-          <div className="mt-5">
-            <h3 className="text-sm font-medium">Valor por serviço</h3>
-            <p className="mb-3 text-xs text-muted">
-              Opcional: quando o valor muda conforme o serviço (ex.: consulta, sessão ABA, avaliação). Em branco, vale o valor
-              padrão. Não se aplica ao valor fixo mensal.
-            </p>
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {shownServices.map((s) => (
-                <TextField
-                  key={s.id} name={`rate_${s.id}`} label={s.active ? s.name : `${s.name} (inativo)`} inputMode="decimal"
-                  placeholder="Valor padrão"
-                  defaultValue={rateOf.has(s.id) ? centsToInput(rateOf.get(s.id)!) : ""}
-                />
-              ))}
-            </div>
-          </div>
+          <ServiceRates
+            key={professionalId}
+            services={shownServices.map((s) => ({ id: s.id, name: s.active ? s.name : `${s.name} (inativo)` }))}
+            initial={shownServices
+              .filter((s) => rateOf.has(s.id))
+              .map((s) => ({ serviceId: s.id, value: centsToInput(rateOf.get(s.id)!) }))}
+          />
         )}
 
         {canEdit && (

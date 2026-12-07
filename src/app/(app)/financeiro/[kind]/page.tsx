@@ -139,7 +139,7 @@ export default async function EntriesPage({
             <h2 className="text-sm">Folha de pagamento em aberto</h2>
             <Link href="/financeiro/folha" className="text-sm text-brand-700 hover:underline">Abrir a folha</Link>
           </div>
-          <div className="table-wrap">
+          <div className="table-wrap table-fit">
             <table className="table">
               <thead>
                 <tr>
@@ -217,13 +217,13 @@ export default async function EntriesPage({
       {entries.length === 0 ? (
         <EmptyState title="Nenhum lançamento encontrado" description="Ajuste os filtros ou cadastre um novo lançamento." />
       ) : (
-        <div className="table-wrap">
+        <div className="table-wrap table-fit">
           <table className="table">
             <thead>
               <tr>
                 <th>Vencimento</th>
                 <th>Descrição</th>
-                <th>{income ? "Paciente" : "Favorecido (profissional ou fornecedor)"}</th>
+                <th>{income ? "Paciente" : "Favorecido"}</th>
                 <th>Categoria</th>
                 <th className="text-right">Valor</th>
                 <th>Situação</th>

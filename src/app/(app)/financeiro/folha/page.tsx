@@ -12,6 +12,7 @@ import { formatDate } from "@/lib/dates";
 import { ActionForm, FormActions, FormGrid, SubmitButton, TextField } from "@/components/ui/form-kit";
 import { Badge, Card, EmptyState, PageHeader, Stat, param } from "@/components/ui/primitives";
 import { PayablesTabs } from "@/components/payables-tabs";
+import { MonthPicker } from "@/components/month-picker";
 import { generatePayroll, saveFinanceSettings } from "./actions";
 
 export const metadata = { title: "Folha de pagamento" };
@@ -52,10 +53,7 @@ export default async function PayrollPage({
         <Link href={`/financeiro/folha?month=${shiftMonth(month, -1)}`} className="btn btn-outline btn-sm" aria-label="Mês anterior">
           <ChevronLeft className="size-4" />
         </Link>
-        <form action="/financeiro/folha" method="get" className="flex items-center gap-2">
-          <input type="month" name="month" defaultValue={month} className="input w-44" aria-label="Mês da folha" />
-          <button type="submit" className="btn btn-outline btn-sm">Ver</button>
-        </form>
+        <MonthPicker month={month} basePath="/financeiro/folha" label="Mês da folha" />
         <Link href={`/financeiro/folha?month=${shiftMonth(month, 1)}`} className="btn btn-outline btn-sm" aria-label="Próximo mês">
           <ChevronRight className="size-4" />
         </Link>
@@ -89,7 +87,15 @@ export default async function PayrollPage({
                 novo quando entrar algum atendimento: as contas em aberto são atualizadas e as pagas não mudam.
               </p>
             </div>
-            <SubmitButton>{payEntries.length === 0 ? "Gerar contas a pagar" : "Atualizar contas"}</SubmitButton>
+            <select key={month} name="professionalId" defaultValue="" className="input w-full sm:w-64" aria-label="Profissional">
+              <option value="">Todos os profissionais</option>
+              {rows
+                .filter((r) => r.netCents > 0 || r.payEntry)
+                .map((r) => (
+                  <option key={r.professional.id} value={r.professional.id}>{r.professional.name}</option>
+                ))}
+            </select>
+            <SubmitButton>Gerar contas a pagar</SubmitButton>
           </ActionForm>
         </Card>
       )}
@@ -100,18 +106,16 @@ export default async function PayrollPage({
           description="Entram os profissionais com forma de pagamento configurada (Profissionais › Financeiro) e atendimentos com o paciente presente, além das contas avulsas dos favorecidos."
         />
       ) : (
-        <div className="table-wrap">
+        <div className="table-wrap table-fit">
           <table className="table">
             <thead>
               <tr>
                 <th>Nome</th>
                 <th>Pagamento</th>
-                <th className="text-right">Valor</th>
-                <th className="text-right">Quant. no mês</th>
+                <th className="text-right">Quant.</th>
                 <th className="text-right">Bruto</th>
                 <th className="text-right">Nota ({percent(settings.invoiceRateBp)})</th>
                 <th className="text-right">INSS ({percent(settings.inssRateBp)})</th>
-                <th>Profissão</th>
                 <th className="text-right">Outros</th>
                 <th className="text-right">Total a pagar</th>
                 <th>Conta</th>
@@ -124,11 +128,10 @@ export default async function PayrollPage({
             </tbody>
             <tfoot>
               <tr className="font-semibold">
-                <td colSpan={4}>Total</td>
+                <td colSpan={3}>Total</td>
                 <td className="text-right tabular-nums">{formatMoney(totals.grossCents)}</td>
                 <td className="text-right tabular-nums">{formatMoney(totals.invoiceCents)}</td>
                 <td className="text-right tabular-nums">{formatMoney(totals.inssCents)}</td>
-                <td />
                 <td className="text-right tabular-nums">{formatMoney(totals.otherCents)}</td>
                 <td className="text-right tabular-nums">{formatMoney(totals.totalCents)}</td>
                 <td />
@@ -196,14 +199,17 @@ function Row({ r, first, last }: { r: PayrollRow; first: string; last: string })
         <Link href={`/profissionais?edit=${p.id}&aba=financeiro`} className="font-medium text-brand-800 hover:underline">
           {p.name}
         </Link>
+        {(p.role ?? p.specialty) && <p className="text-xs text-muted">{p.role ?? p.specialty}</p>}
         {r.unpriced > 0 && (
           <p className="text-xs text-amber-700">
             {r.unpriced} atendimento(s) sem valor definido
           </p>
         )}
       </td>
-      <td>{r.payType ? payTypeLabels[r.payType] : <span className="text-muted">—</span>}</td>
-      <td className="text-right tabular-nums">{rates || "—"}</td>
+      <td>
+        {r.payType ? payTypeLabels[r.payType] : <span className="text-muted">—</span>}
+        {rates && <p className="text-xs tabular-nums text-muted">{rates}</p>}
+      </td>
       <td className="text-right tabular-nums">
         {r.sessions > 0 ? (
           <Link href={sessionsHref} className="text-brand-700 hover:underline" title={`${r.sessions} atendimento(s) com o paciente presente`}>
@@ -216,7 +222,6 @@ function Row({ r, first, last }: { r: PayrollRow; first: string; last: string })
       <td className="text-right tabular-nums">{r.grossCents ? formatMoney(r.grossCents) : "—"}</td>
       <td className="text-right tabular-nums">{r.invoiceCents ? formatMoney(r.invoiceCents) : "—"}</td>
       <td className="text-right tabular-nums">{r.inssCents ? formatMoney(r.inssCents) : "—"}</td>
-      <td>{p.role ?? p.specialty ?? "—"}</td>
       <td className="text-right tabular-nums">
         {r.otherCents ? (
           <Link

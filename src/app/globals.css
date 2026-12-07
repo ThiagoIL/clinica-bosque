@@ -173,6 +173,62 @@
     }
   }
 
+  /* Tabela sem rolagem lateral: colunas compactas; se mesmo assim não couber, cada linha vira um cartão. */
+  .table-fit {
+    container-type: inline-size;
+    overflow: visible;
+  }
+  .table-fit .table th {
+    @apply px-2 whitespace-normal;
+  }
+  .table-fit .table td {
+    @apply px-2;
+    overflow-wrap: break-word;
+  }
+  .table-fit .table thead {
+    @apply tracking-normal;
+  }
+  @container (max-width: 52rem) {
+    .table-fit .table,
+    .table-fit .table tbody,
+    .table-fit .table tfoot {
+      display: block;
+    }
+    .table-fit .table thead {
+      display: none;
+    }
+    .table-fit .table tr {
+      display: block;
+      padding: 0.25rem 0;
+      border-bottom: 1px solid var(--color-line);
+    }
+    .table-fit .table td {
+      display: block;
+      position: relative;
+      min-height: 2.25rem;
+      padding: 0.45rem 1rem 0.45rem 42%;
+      text-align: left !important;
+    }
+    .table-fit .table td::before {
+      content: attr(data-label);
+      position: absolute;
+      top: 0.55rem;
+      left: 1rem;
+      width: calc(42% - 1.25rem);
+      font-size: 0.75rem;
+      font-weight: 500;
+      line-height: 1.2;
+      color: var(--color-muted);
+    }
+    .table-fit .table td[data-label=""] {
+      padding-left: 1rem;
+      text-align: right !important;
+    }
+    .table-fit .table td[data-label=""]::before {
+      display: none;
+    }
+  }
+
   /* Celular: os campos de filtro ocupam a largura toda (dois lado a lado quando cabem) */
   @media (max-width: 767px) {
     .filter-form > div {
