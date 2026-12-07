@@ -52,7 +52,6 @@ export default async function UsersPage({
     <>
       <PageHeader
         title="Usuários"
-        description="Quem acessa o sistema. O administrador da empresa tem acesso total; os usuários seguem o perfil de acesso."
         actions={
           editId === undefined && (
             <>

@@ -15,7 +15,6 @@ export default async function PlatformModulesPage() {
     <>
       <PageHeader
         title="Módulos"
-        description="Escolha quais módulos aparecem no sistema da clínica. O administrador da clínica define, dentro do que você liberar, o que cada perfil de usuário acessa."
       />
       <Card>
         <ActionForm action={saveEnabledModules}>

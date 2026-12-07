@@ -43,7 +43,6 @@ export default async function PatientsPage({
     <>
       <PageHeader
         title="Pacientes"
-        description="Cadastro completo dos pacientes da clínica."
         actions={
           <>
             <LinkButton href="/pacientes/importar" variant="outline">

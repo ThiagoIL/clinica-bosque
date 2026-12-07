@@ -84,7 +84,6 @@ export default async function CashFlowPage({
     <>
       <PageHeader
         title="Fluxo de caixa"
-        description="Realizado (pago/recebido) e previsto (em aberto) por data, com saldo acumulado."
       />
 
       <FilterBar action="/financeiro/fluxo">

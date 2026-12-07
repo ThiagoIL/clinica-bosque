@@ -30,7 +30,6 @@ export default async function SpecialtiesPage({
     <>
       <PageHeader
         title="Especialidades"
-        description="Lista usada no cadastro dos profissionais e nos filtros da agenda e dos lançamentos."
         actions={editId === undefined && <LinkButton href="/especialidades?edit=new">Nova especialidade</LinkButton>}
       />
 

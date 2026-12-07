@@ -33,7 +33,6 @@ export default async function PlatformHomePage() {
     <>
       <PageHeader
         title="Status do sistema"
-        description="Bloqueie o acesso da clínica em caso de falta de pagamento e libere novamente quando regularizar."
         actions={blocked ? <Badge tone="red">Bloqueado</Badge> : <Badge tone="green">Ativo</Badge>}
       />
 

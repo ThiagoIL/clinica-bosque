@@ -43,7 +43,7 @@ export default async function AttendancePage({
   if (!isAdmin && !me?.professionalId) {
     return (
       <>
-        <PageHeader title="Atendimento" description="Seus atendimentos, com situação e evolução." />
+        <PageHeader title="Atendimento" />
         <EmptyState
           title="Seu usuário não está vinculado a um profissional"
           description="Peça ao administrador para vincular o seu usuário ao seu cadastro de profissional (em Usuários)."
@@ -99,11 +99,6 @@ export default async function AttendancePage({
     <>
       <PageHeader
         title="Atendimento"
-        description={
-          isAdmin
-            ? "Atendimentos de todos os profissionais. O que você registrar fica com o seu nome."
-            : `Atendimentos de ${me?.professional?.name ?? "você"}: informe a situação e registre a evolução.`
-        }
       />
 
       <FilterBar

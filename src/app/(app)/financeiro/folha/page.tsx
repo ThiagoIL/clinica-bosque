@@ -45,7 +45,6 @@ export default async function PayrollPage({
     <>
       <PageHeader
         title="Contas a pagar"
-        description="Folha de pagamento: profissionais (por hora, por atendimento ou mensal), terceiros, nota e INSS."
       />
       <PayablesTabs current="folha" />
 

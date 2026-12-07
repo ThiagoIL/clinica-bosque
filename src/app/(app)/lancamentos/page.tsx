@@ -77,7 +77,6 @@ export default async function EngagementsPage({
     <>
       <PageHeader
         title="Lançamentos"
-        description={own ? "Os seus lançamentos de consultas, sessões e terapias." : "Consultas, sessões e terapias lançadas para os pacientes."}
         actions={
           <LinkButton href="/lancamentos/novo">
             <Plus className="size-4" /> Novo lançamento

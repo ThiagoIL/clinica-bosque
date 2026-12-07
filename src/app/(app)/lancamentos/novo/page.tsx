@@ -50,7 +50,6 @@ export default async function NewEngagementPage({
     <>
       <PageHeader
         title="Novo lançamento"
-        description="Lance a consulta, retorno, sessão ou terapia: o sistema agenda os horários e gera o financeiro."
         back={{ href: "/lancamentos", label: "Lançamentos" }}
       />
       {missing.length > 0 ? (

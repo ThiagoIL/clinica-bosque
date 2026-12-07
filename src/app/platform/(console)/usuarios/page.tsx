@@ -28,7 +28,6 @@ export default async function PlatformUsersPage({
     <>
       <PageHeader
         title="Usuários da administração"
-        description="Pessoas com acesso a este console (bloqueio do sistema e módulos). Não têm acesso ao sistema da clínica."
         actions={editId === undefined && <LinkButton href={href("edit=new")}>Novo usuário</LinkButton>}
       />
 

@@ -30,7 +30,6 @@ export default async function MessageTemplatesPage({
     <>
       <PageHeader
         title="Mensagens do WhatsApp"
-        description="Modelos de texto usados no botão do WhatsApp da agenda. Padronize os avisos aos pacientes: lembrete, reagendamento, cancelamento…"
         actions={editId === undefined && <LinkButton href="/mensagens?edit=new">Novo modelo</LinkButton>}
       />
 

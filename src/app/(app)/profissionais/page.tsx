@@ -60,7 +60,6 @@ export default async function ProfessionalsPage({
     <>
       <PageHeader
         title="Profissionais"
-        description="Médicos, terapeutas e demais pessoas e empresas ligadas à clínica. Também são os favorecidos de contratos, contas a pagar e entradas de estoque."
         actions={!showForm && <LinkButton href="/profissionais?edit=new">Novo profissional</LinkButton>}
       />
 

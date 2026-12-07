@@ -28,7 +28,6 @@ export default async function HealthPlansPage({
     <>
       <PageHeader
         title="Planos de saúde"
-        description="Convênios atendidos pela clínica. Cada plano tem a sua própria tabela de preços; “Particular” é o plano padrão."
         actions={editId === undefined && <LinkButton href="/planos?edit=new">Novo plano</LinkButton>}
       />
 

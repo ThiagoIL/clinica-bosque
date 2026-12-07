@@ -46,7 +46,6 @@ export default async function MovementsPage({
     <>
       <PageHeader
         title="Movimentações de estoque"
-        description="Entradas, saídas e ajustes. Compras podem gerar a conta a pagar automaticamente."
         back={{ href: "/estoque", label: "Estoque" }}
       />
 

@@ -28,7 +28,6 @@ export default async function AccountsPage({
     <>
       <PageHeader
         title="Contas e categorias"
-        description="Contas (caixa e bancos) usadas na baixa de pagamentos e categorias para classificar receitas e despesas."
       />
 
       <div className="grid gap-6 lg:grid-cols-2">

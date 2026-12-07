@@ -19,7 +19,6 @@ export default async function NewContractPage({
     <>
       <PageHeader
         title="Novo contrato"
-        description="Anexe o contrato assinado já no cadastro (opcional); também é possível anexar depois."
         back={{ href: "/contratos", label: "Contratos" }}
       />
       {professionals.length === 0 ? (

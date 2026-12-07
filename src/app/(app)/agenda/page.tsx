@@ -274,7 +274,6 @@ export default async function AgendaPage({
     <WhatsappTemplatesProvider value={whatsappTemplates}>
       <PageHeader
         title="Agenda"
-        description={own ? "Seus atendimentos. A agenda dos demais profissionais não aparece para o seu usuário." : undefined}
         actions={
           canEditAgenda || canLaunch ? (
             <>

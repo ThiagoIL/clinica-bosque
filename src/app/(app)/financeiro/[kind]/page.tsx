@@ -113,11 +113,6 @@ export default async function EntriesPage({
     <>
       <PageHeader
         title={income ? "Contas a receber" : "Contas a pagar"}
-        description={
-          income
-            ? "Cobranças geradas pelos atendimentos e demais receitas."
-            : "Despesas, profissionais, fornecedores e compromissos da clínica."
-        }
         actions={
           <LinkButton href={`/financeiro/${slug}/novo`}>
             <Plus className="size-4" /> {income ? "Nova receita" : "Nova despesa"}

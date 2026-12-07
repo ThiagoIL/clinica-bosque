@@ -141,7 +141,6 @@ export default async function FinanceDashboardPage({
     <>
       <PageHeader
         title="Painel financeiro"
-        description="Fluxo de caixa, movimentação, DRE e gráficos do período."
       />
 
       <FilterBar action="/financeiro/painel">

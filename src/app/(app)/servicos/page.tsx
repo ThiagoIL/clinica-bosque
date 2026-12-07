@@ -31,7 +31,6 @@ export default async function ServicesPage({
     <>
       <PageHeader
         title="Serviços"
-        description="Catálogo dos serviços prestados pela clínica. Os valores por plano de saúde ficam na tabela de preços."
         actions={
           editId === undefined && (
             <>

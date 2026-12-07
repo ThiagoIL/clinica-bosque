@@ -35,7 +35,6 @@ export default async function AccessProfilesPage({
     <>
       <PageHeader
         title="Perfis de acesso"
-        description="O que cada perfil pode ver e alterar em cada módulo. Ligue o perfil ao usuário na tela de usuários. Administradores da empresa têm acesso total."
         back={{ href: "/usuarios", label: "Usuários" }}
         actions={editId === undefined && <LinkButton href="/perfis?edit=new">Novo perfil</LinkButton>}
       />

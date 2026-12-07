@@ -37,7 +37,6 @@ export default async function PriceTablePage({
     <>
       <PageHeader
         title="Tabela de preços"
-        description={`Valor de cada serviço${stockEnabled ? " e produto" : ""} por plano de saúde. O valor é sugerido automaticamente ao lançar um atendimento.`}
         actions={<LinkButton href="/planos" variant="outline">Gerenciar planos</LinkButton>}
       />
 

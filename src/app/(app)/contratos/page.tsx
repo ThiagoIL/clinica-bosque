@@ -81,7 +81,6 @@ export default async function ContractsPage({
     <>
       <PageHeader
         title="Contratos"
-        description="Gestão dos contratos com profissionais e fornecedores: ativos, a vencer, vencidos e encerrados, com anexos."
         actions={
           <LinkButton href={`/contratos/novo${professionalId ? `?professional=${professionalId}` : ""}`}>
             <Plus className="size-4" /> Novo contrato

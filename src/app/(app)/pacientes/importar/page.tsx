@@ -11,7 +11,6 @@ export default function ImportPatientsPage() {
     <>
       <PageHeader
         title="Importar pacientes por planilha"
-        description="Cadastre vários pacientes de uma vez a partir de uma planilha do Excel."
         back={{ href: "/pacientes", label: "Pacientes" }}
       />
 
