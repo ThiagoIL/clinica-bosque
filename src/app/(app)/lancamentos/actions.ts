@@ -5,7 +5,7 @@ import { db } from "@/lib/db";
 import { runAction } from "@/lib/action";
 import { assertOwnProfessional } from "@/lib/scope";
 import {
-  MAX_OCCURRENCES, addMinutes, addMonths, dateOnly, endOfMonth, isDateString, localParts, occurrenceDates, zoned,
+  MAX_OCCURRENCES, addMinutes, addMonths, dateOnly, dateOnlyToString, endOfMonth, isDateString, localParts, occurrenceDates, zoned,
 } from "@/lib/dates";
 import { splitCents } from "@/lib/money";
 import { checkSchedule } from "@/lib/scheduling";
@@ -245,6 +245,9 @@ const updateSchema = z.object({
   exclusiveInitial: z.enum(["1", "0"]).optional().default("0"),
   unitPrice: optionalMoney(),
   discount: optionalMoney(),
+  /** ABA: mensalidade e primeiro vencimento */
+  monthly: optionalMoney(),
+  firstDueDate: optionalDate("Primeiro vencimento"),
   notes: optional(1000),
 });
 
@@ -318,7 +321,9 @@ export async function updateEngagement(_: FormState, formData: FormData): Promis
       const unit = d.unitPrice ?? e.unitPriceCents;
       const discount = d.discount ?? 0;
       // Em cobrança única/parcelada os valores são ajustados direto em Contas a receber.
-      const priceChanged = e.billingMode === "PER_SESSION" && (unit !== e.unitPriceCents || discount !== e.discountCents);
+      // (com "Paciente ABA" marcado os campos por sessão nem aparecem: nada muda por eles)
+      const priceChanged =
+        e.billingMode === "PER_SESSION" && d.unitPrice != null && (unit !== e.unitPriceCents || discount !== e.discountCents);
       if (priceChanged) {
         const gross = e.quantity * unit;
         if (discount > gross) throw new UserError("O desconto não pode ser maior que o valor total.", { discount: "Maior que o total" });
@@ -332,6 +337,57 @@ export async function updateEngagement(_: FormState, formData: FormData): Promis
           if (entry) await tx.financialEntry.update({ where: { id: entry.id }, data: { amountCents: shares[a.sequence - 1] } });
         }
         priceData = { unitPriceCents: unit, discountCents: discount, totalCents: total };
+      }
+
+      // ABA com mensalidade informada: cria (ou refaz) as mensalidades em aberto
+      if (d.aba && d.monthly) {
+        const monthly = d.monthly;
+        const wasMonthly = e.billingMode === "MONTHLY";
+        const sessions = e.appointments
+          .filter((a) => a.status !== "CANCELED")
+          .sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime());
+        if (sessions.length === 0) throw new UserError("Este lançamento não tem sessões para cobrar.");
+        const currentDue = e.firstDueDate ? dateOnlyToString(e.firstDueDate) : null;
+        const first = d.firstDueDate ?? currentDue ?? localParts(sessions[0].startsAt).date;
+
+        if (!wasMonthly || monthly !== e.unitPriceCents || first !== currentDue) {
+          const months = [...new Set(sessions.map((a) => localParts(a.startsAt).date.slice(0, 7)))];
+          const paid = e.entries.filter((x) => x.status === "PAID");
+          // o que já foi pago não é cobrado de novo: mensalidades pagas, ou o valor pago nas cobranças antigas
+          const paidMonths = new Set(wasMonthly ? paid.map((x) => x.installmentNumber) : []);
+          let credit = wasMonthly ? 0 : paid.reduce((s, x) => s + x.amountCents, 0);
+          await tx.financialEntry.deleteMany({ where: { engagementId: e.id, status: { not: "PAID" } } });
+
+          if (e.ownership === "CLINIC") {
+            const category = await tx.financialCategory.findFirst({ where: { name: "Atendimentos", kind: "INCOME" } });
+            for (const [i, month] of months.entries()) {
+              if (paidMonths.has(i + 1)) continue;
+              const used = Math.min(credit, monthly);
+              credit -= used;
+              if (monthly - used <= 0) continue;
+              await tx.financialEntry.create({
+                data: {
+                  kind: "INCOME", patientId: e.patientId, engagementId: e.id, categoryId: category?.id ?? null,
+                  description: `${service.name} — mensalidade ${month.slice(5)}/${month.slice(0, 4)} — ${e.patient.name}`,
+                  amountCents: monthly - used,
+                  dueDate: dateOnly(addMonths(first, i)),
+                  installmentNumber: i + 1,
+                  installmentTotal: months.length,
+                },
+              });
+            }
+          }
+
+          const total = monthly * months.length;
+          const shares = splitCents(total, sessions.length);
+          for (const [i, a] of sessions.entries()) {
+            await tx.appointment.update({ where: { id: a.id }, data: { priceCents: shares[i] } });
+          }
+          priceData = {
+            billingMode: "MONTHLY" as const, unitPriceCents: monthly, discountCents: 0, totalCents: total,
+            installments: months.length, firstDueDate: dateOnly(first),
+          };
+        }
       }
 
       await tx.engagement.update({

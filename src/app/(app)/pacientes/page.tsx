@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { FileSpreadsheet, Plus } from "lucide-react";
 import { db } from "@/lib/db";
+import { requireUser } from "@/lib/auth";
+import { ownProfessionalId, patientsOfProfessional } from "@/lib/scope";
 import { ageFromBirth } from "@/lib/dates";
 import { formatPhone } from "@/lib/cpf";
 import {
@@ -20,8 +22,11 @@ export default async function PatientsPage({
   const status = param(sp.status) ?? "active";
   const page = Math.max(1, Number(param(sp.page)) || 1);
   const digits = q.replace(/\D/g, "");
+  // o profissional logado vê só os pacientes que têm agenda com ele
+  const own = await ownProfessionalId((await requireUser()).id);
 
   const where = {
+    ...(own ? patientsOfProfessional(own) : {}),
     ...(status === "active" ? { active: true } : status === "inactive" ? { active: false } : {}),
     ...(q
       ? {
@@ -71,7 +76,7 @@ export default async function PatientsPage({
       {patients.length === 0 ? (
         <EmptyState
           title="Nenhum paciente encontrado"
-          description="Cadastre o primeiro paciente ou ajuste os filtros."
+          description={own ? "Aparecem aqui os pacientes que têm agenda com você." : "Cadastre o primeiro paciente ou ajuste os filtros."}
           action={<LinkButton href="/pacientes/novo">Novo paciente</LinkButton>}
         />
       ) : (

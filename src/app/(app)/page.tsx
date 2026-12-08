@@ -10,7 +10,6 @@ import { appointmentStatusLabel } from "@/lib/labels";
 import { appointmentColors, appointmentTone } from "@/lib/status";
 import { getAccess, requireUser } from "@/lib/auth";
 import { levelOf } from "@/lib/access";
-import { ownProfessionalId } from "@/lib/scope";
 import type { ModuleKey } from "@/lib/modules";
 import { EXPIRING_DAYS } from "@/lib/contracts";
 import { Badge, Card, LinkButton, PageHeader, Stat, param } from "@/components/ui/primitives";
@@ -26,9 +25,6 @@ export default async function DashboardPage({
   const access = await getAccess();
   const can = (m: ModuleKey) => levelOf(access, m) !== "NONE";
   const denied = param((await searchParams).acesso) === "negado";
-  // o profissional logado vê só os próprios atendimentos
-  const own = await ownProfessionalId(user.id);
-  const ownFilter = own ? { professionalId: own } : {};
 
   const today = todayString();
   const todayDate = dateOnly(today);
@@ -42,11 +38,13 @@ export default async function DashboardPage({
     birthdaysOn(today),
     db.user.findUnique({ where: { id: user.id }, select: { professionalId: true } }),
   ]);
+  // quem está ligado a um profissional (inclusive administrador) vê no início só os próprios atendimentos
+  const ownFilter = me?.professionalId ? { professionalId: me.professionalId } : {};
   const myBirthday = !!me?.professionalId && birthdays.some((b) => b.id === me.professionalId);
   const others = birthdays.filter((b) => b.id !== me?.professionalId);
 
   // Só consulta o que o usuário pode ver.
-  const [appointmentsToday, upcomingCount, patientCount, finance, stockItems, contractAlerts] = await Promise.all([
+  const [appointmentsToday, upcomingCount, finance, stockItems, contractAlerts] = await Promise.all([
     can("AGENDA")
       ? db.appointment.findMany({
           where: { startsAt: { gte: zoned(today, "00:00"), lt: zoned(addDays(today, 1), "00:00") }, status: { not: "CANCELED" }, ...ownFilter },
@@ -63,7 +61,6 @@ export default async function DashboardPage({
           where: { startsAt: { gte: zoned(addDays(today, 1), "00:00"), lt: zoned(addDays(today, 8), "00:00") }, status: { in: ["SCHEDULED", "CONFIRMED"] }, ...ownFilter },
         })
       : 0,
-    can("PACIENTES") ? db.patient.count({ where: { active: true } }) : 0,
     can("FINANCEIRO")
       ? Promise.all([
           db.financialEntry.aggregate({ where: { kind: "INCOME", status: "PAID", paidOn: { gte: monthStart, lte: monthEnd } }, _sum: { paidAmountCents: true } }),
@@ -88,7 +85,7 @@ export default async function DashboardPage({
   return (
     <>
       <PageHeader
-        title={`Olá, ${user.name.split(" ")[0]}`}
+        title={`Olá, ${user.name}`}
         description={`${weekdayName(today)}, ${formatDate(today)}`}
         actions={can("LANCAMENTOS") && levelOf(access, "LANCAMENTOS") === "EDIT" ? <LinkButton href="/lancamentos/novo">Novo lançamento</LinkButton> : undefined}
       />
@@ -109,7 +106,7 @@ export default async function DashboardPage({
         <div className="mb-6 flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
           <Cake className="mt-0.5 size-5 shrink-0 text-amber-600" aria-hidden />
           <div className="space-y-0.5">
-            {myBirthday && <p className="font-semibold">Feliz aniversário, {user.name.split(" ")[0]}! 🎉</p>}
+            {myBirthday && <p className="font-semibold">Feliz aniversário, {user.name}! 🎉</p>}
             {others.length > 0 && (
               <>
                 <p className="font-semibold">
@@ -132,7 +129,7 @@ export default async function DashboardPage({
         </div>
       )}
 
-      {(can("AGENDA") || can("PACIENTES") || can("ESTOQUE") || can("CONTRATOS")) && (
+      {(can("AGENDA") || can("ESTOQUE") || can("CONTRATOS")) && (
         <div className="mb-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           {can("AGENDA") && (
             <>
@@ -140,7 +137,6 @@ export default async function DashboardPage({
               <Stat label="Próximos 7 dias" value={upcomingCount} hint="agendados / confirmados" href="/agenda" />
             </>
           )}
-          {can("PACIENTES") && <Stat label="Pacientes ativos" value={patientCount} href="/pacientes" />}
           {can("CONTRATOS") && (
             <Stat
               label="Contratos a vencer"

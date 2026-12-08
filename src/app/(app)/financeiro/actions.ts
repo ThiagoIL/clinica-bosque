@@ -177,3 +177,45 @@ export async function deleteEntry(_: FormState, formData: FormData): Promise<For
       : { success: "Conta apagada." };
   });
 }
+
+const bulkSchema = z.object({
+  intent: requiredEnum(["settle", "delete"], "Ação"),
+  paidOn: optionalDate("Data"),
+  accountId: optionalId(),
+});
+
+/** Várias contas de uma vez: baixa (só as em aberto, pelo valor de cada uma) ou exclusão. */
+export async function bulkEntries(_: FormState, formData: FormData): Promise<FormState> {
+  const parsed = parseForm(bulkSchema, formData);
+  if (parsed.state) return parsed.state;
+  const d = parsed.data;
+  const ids = formData.getAll("ids").filter((v): v is string => typeof v === "string");
+
+  return runAction("FINANCEIRO", formData, async () => {
+    if (ids.length === 0) throw new UserError("Selecione ao menos uma conta.");
+    if (d.intent === "delete") {
+      const { count } = await db.financialEntry.deleteMany({ where: { id: { in: ids } } });
+      return { success: `${count} conta(s) apagada(s).` };
+    }
+    if (!d.paidOn) throw new UserError("Informe a data.", { paidOn: "Obrigatória" });
+    if (!d.accountId) throw new UserError("Selecione o banco / conta.", { accountId: "Selecione" });
+    const paidOn = dateOnly(d.paidOn);
+
+    const count = await db.$transaction(async (tx) => {
+      const open = await tx.financialEntry.findMany({
+        where: { id: { in: ids }, status: "PENDING" },
+        select: { id: true, amountCents: true },
+      });
+      for (const e of open) {
+        await tx.financialEntry.update({
+          where: { id: e.id },
+          data: { status: "PAID", paidOn, paidAmountCents: e.amountCents, accountId: d.accountId },
+        });
+      }
+      return open.length;
+    });
+    if (count === 0) throw new UserError("Nenhuma das contas selecionadas está em aberto.");
+    const skipped = ids.length - count;
+    return { success: `${count} conta(s) baixada(s).${skipped ? ` ${skipped} já não estava(m) em aberto.` : ""}` };
+  });
+}

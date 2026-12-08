@@ -1,12 +1,12 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { Plus } from "lucide-react";
+import { Pencil, Plus, Trash2 } from "lucide-react";
 import type { Prisma } from "@/generated/prisma/client";
 import { db } from "@/lib/db";
 import { dateOnly, formatDate, isDateString, todayString } from "@/lib/dates";
 import { formatMoney } from "@/lib/money";
 import { entryDisplayStatus } from "@/lib/status";
-import { kindFromSlug } from "@/lib/finance";
+import { getFinanceOptions, kindFromSlug } from "@/lib/finance";
 import {
   Badge, EmptyState, FilterBar, FilterField, LinkButton, PageHeader, Pagination, Stat, param,
 } from "@/components/ui/primitives";
@@ -17,7 +17,8 @@ import { payrollItemLabels } from "@/lib/labels";
 import { getAccess } from "@/lib/auth";
 import { levelOf } from "@/lib/access";
 import { DeleteButton } from "@/components/ui/form-kit";
-import { deleteEntry } from "../actions";
+import { bulkEntries, deleteEntry } from "../actions";
+import { BulkEntries } from "@/components/bulk-entries";
 
 const PAGE_SIZE = 25;
 
@@ -61,12 +62,8 @@ export default async function EntriesPage({
   };
   const baseFiltered: Prisma.FinancialEntryWhereInput =
     aba === "1" ? { AND: [base, abaWhere] } : aba === "0" ? { AND: [base, { NOT: abaWhere }] } : base;
-  // Em Contas a pagar, o valor de cada profissional da folha fica na aba Folha de pagamento (aqui só o resumo),
-  // a não ser que se filtre pelo favorecido ou pela descrição.
-  const hidePayroll = !income && !partyId && !q;
-  const listBase: Prisma.FinancialEntryWhereInput = hidePayroll
-    ? { AND: [baseFiltered, { OR: [{ payrollItem: null }, { payrollItem: { not: "PAY" } }] }] }
-    : baseFiltered;
+  // sem filtro de favorecido ou descrição, Contas a pagar mostra também o resumo da folha em aberto
+  const showPayrollSummary = !income && !partyId && !q;
 
   const statusWhere: Prisma.FinancialEntryWhereInput =
     status === "open"
@@ -79,9 +76,9 @@ export default async function EntriesPage({
             ? { status: "CANCELED" }
             : {};
   // quando há filtro de período e de status vencido, o gte/lte do período precisa conviver com lt
-  const where: Prisma.FinancialEntryWhereInput = { AND: [listBase, statusWhere] };
+  const where: Prisma.FinancialEntryWhereInput = { AND: [baseFiltered, statusWhere] };
 
-  const [entries, total, byStatus, overdueSum, parties, partyFilter, payrollOpen] = await Promise.all([
+  const [entries, total, byStatus, overdueSum, parties, partyFilter, payrollOpen, options] = await Promise.all([
     db.financialEntry.findMany({
       where,
       orderBy: [{ dueDate: "asc" }, { createdAt: "asc" }],
@@ -95,10 +92,10 @@ export default async function EntriesPage({
     // pacientes são milhares: o filtro busca ao digitar; só o já escolhido vem agora. Favorecidos (poucos) vêm todos.
     income
       ? Promise.resolve([] as { id: string; name: string }[])
-      : db.professional.findMany({ where: { active: true }, orderBy: { name: "asc" }, select: { id: true, name: true } }),
+      : db.professional.findMany({ orderBy: { name: "asc" }, select: { id: true, name: true } }),
     income && partyId ? db.patient.findUnique({ where: { id: partyId }, select: { id: true, name: true } }) : null,
     // resumo da folha em aberto: por mês e item (profissionais, INSS, nota)
-    hidePayroll
+    showPayrollSummary
       ? db.financialEntry.groupBy({
           by: ["payrollMonth", "payrollItem"],
           where: { kind: "EXPENSE", status: "PENDING", payrollItem: { not: null } },
@@ -107,6 +104,7 @@ export default async function EntriesPage({
           _min: { dueDate: true },
         })
       : Promise.resolve([]),
+    getFinanceOptions(kind),
   ]);
   const payrollMonths = [...new Set(payrollOpen.map((g) => g.payrollMonth!))].sort();
 
@@ -183,7 +181,7 @@ export default async function EntriesPage({
             </table>
           </div>
           <p className="mt-2 text-xs text-muted">
-            As contas de cada profissional ficam na Folha de pagamento; INSS e nota aparecem também na lista abaixo.
+            As contas da folha (profissionais, INSS e nota) aparecem também na lista abaixo.
           </p>
         </div>
       )}
@@ -217,11 +215,17 @@ export default async function EntriesPage({
       {entries.length === 0 ? (
         <EmptyState title="Nenhum lançamento encontrado" description="Ajuste os filtros ou cadastre um novo lançamento." />
       ) : (
+        <BulkEntries action={bulkEntries} income={income} accounts={options.accounts} today={todayString()}>
         <div className="table-wrap table-fit">
           <table className="table">
             <thead>
               <tr>
-                <th>Vencimento</th>
+                <th>
+                  <label className="inline-flex items-center gap-2">
+                    {canEdit && <input type="checkbox" data-all="" aria-label="Selecionar todas" className="size-4 accent-brand-600" />}
+                    Vencimento
+                  </label>
+                </th>
                 <th>Descrição</th>
                 <th>{income ? "Paciente" : "Favorecido"}</th>
                 <th>Categoria</th>
@@ -235,7 +239,17 @@ export default async function EntriesPage({
                 const st = entryDisplayStatus(e);
                 return (
                   <tr key={e.id}>
-                    <td className="whitespace-nowrap">{formatDate(e.dueDate)}</td>
+                    <td className="whitespace-nowrap">
+                      <label className="inline-flex items-center gap-2">
+                        {canEdit && (
+                          <input
+                            type="checkbox" name="ids" value={e.id} data-cents={e.amountCents} data-paid={e.status === "PAID" ? "1" : "0"}
+                            aria-label={`Selecionar ${e.description}`} className="size-4 accent-brand-600"
+                          />
+                        )}
+                        {formatDate(e.dueDate)}
+                      </label>
+                    </td>
                     <td className="font-medium">{e.description}</td>
                     <td>{(income ? e.patient?.name : e.professional?.name) ?? "—"}</td>
                     <td>{e.category?.name ?? "—"}</td>
@@ -248,15 +262,26 @@ export default async function EntriesPage({
                     </td>
                     <td className="text-right">
                       <span className="inline-flex flex-wrap items-center justify-end gap-x-3">
-                        <Link href={`/financeiro/${slug}/${e.id}`} className="text-sm text-brand-700 hover:underline">
-                          {e.status === "PENDING" ? (income ? "Receber" : "Pagar") : "Abrir"}
+                        {e.status === "PENDING" && (
+                          <Link href={`/financeiro/${slug}/${e.id}`} className="text-sm text-brand-700 hover:underline">
+                            {income ? "Receber" : "Pagar"}
+                          </Link>
+                        )}
+                        <Link
+                          href={`/financeiro/${slug}/${e.id}`} title={canEdit ? "Editar" : "Abrir"} aria-label={canEdit ? "Editar" : "Abrir"}
+                          className="text-brand-700 hover:text-brand-800"
+                        >
+                          <Pencil className="size-4" />
                         </Link>
                         {canEdit && (
                           <DeleteButton
                             action={deleteEntry} id={e.id}
                             message={`Apagar a conta “${e.description}” (${formatMoney(e.amountCents)})?${e.status === "PAID" ? " Ela está paga e sairá do fluxo de caixa e do saldo." : ""} Não dá para desfazer.`}
                           >
-                            Apagar
+                            <span title="Apagar">
+                              <Trash2 className="size-4" aria-hidden />
+                              <span className="sr-only">Apagar</span>
+                            </span>
                           </DeleteButton>
                         )}
                       </span>
@@ -267,6 +292,7 @@ export default async function EntriesPage({
             </tbody>
           </table>
         </div>
+        </BulkEntries>
       )}
       <Pagination
         page={page} pageSize={PAGE_SIZE} total={total} basePath={`/financeiro/${slug}`}

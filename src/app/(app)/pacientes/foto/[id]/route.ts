@@ -1,6 +1,7 @@
 import { db } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
 import { hasAccess, loadSnapshot } from "@/lib/access";
+import { canOpenPatient } from "@/lib/scope";
 
 export const dynamic = "force-dynamic";
 
@@ -12,6 +13,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
   if (snapshot.blocked || !hasAccess(snapshot, "PACIENTES")) return new Response("Sem permissão", { status: 403 });
 
   const { id } = await params;
+  if (!(await canOpenPatient(user.id, id))) return new Response("Sem permissão", { status: 403 });
   const photo = await db.patientPhoto.findUnique({ where: { patientId: id } });
   if (!photo) return new Response("Sem foto", { status: 404 });
 

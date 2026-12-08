@@ -1,3 +1,4 @@
+import { canOpenPatient } from "@/lib/scope";
 import { notFound } from "next/navigation";
 import { FileDown, Printer } from "lucide-react";
 import { db } from "@/lib/db";
@@ -29,7 +30,7 @@ export default async function PatientReportsPage({
   const { id } = await params;
   const sp = await searchParams;
   const patient = await db.patient.findUnique({ where: { id }, select: { id: true, name: true } });
-  if (!patient) notFound();
+  if (!patient || !(await canOpenPatient(user.id, id))) notFound();
 
   const tipo = param(sp.tipo);
   const only = tipo === "declaracao" || tipo === "tabela" ? tipo : null;

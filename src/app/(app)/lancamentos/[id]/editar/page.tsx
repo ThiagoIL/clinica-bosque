@@ -1,3 +1,5 @@
+import { AbaFields } from "./aba-fields";
+import { dateOnlyToString } from "@/lib/dates";
 import { notFound, redirect } from "next/navigation";
 import { db } from "@/lib/db";
 import { centsToInput, formatMoney } from "@/lib/money";
@@ -81,31 +83,37 @@ export default async function EditEngagementPage({ params }: { params: Promise<{
                 name="kind" label="Tipo do atendimento" required allowEmpty={false} defaultValue={e.kind}
                 options={optionsOf(attendanceKindLabels)}
               />
-              <CheckboxField name="aba" label="Paciente ABA" defaultChecked={e.aba} hint="Aparece com um cérebro na agenda e no filtro ABA" />
               <input type="hidden" name="exclusiveInitial" value={allBlocked ? "1" : "0"} />
               <CheckboxField
                 name="exclusive" label="Bloquear o horário das próximas sessões" defaultChecked={allBlocked}
                 hint="Ninguém poderá marcar outro atendimento deste profissional em cima delas"
               />
-              {perSession ? (
-                <>
-                  <TextField
-                    name="unitPrice" label="Valor por sessão (R$)" required inputMode="decimal"
-                    defaultValue={centsToInput(e.unitPriceCents)}
-                    hint="Recalcula as cobranças ainda não pagas"
-                  />
-                  <TextField
-                    name="discount" label="Desconto total (R$)" inputMode="decimal"
-                    defaultValue={e.discountCents ? centsToInput(e.discountCents) : ""}
-                  />
-                </>
-              ) : (
-                <p className="rounded-lg bg-canvas px-3 py-2 text-xs text-muted sm:col-span-2">
-                  Este lançamento tem{" "}
-                  {e.billingMode === "MONTHLY" ? "mensalidade fixa" : e.billingMode === "SINGLE" ? "cobrança única" : "cobrança parcelada"}
-                  : ajuste os valores e vencimentos em <strong>Contas a receber</strong>.
-                </p>
-              )}
+              <AbaFields
+                defaultChecked={e.aba}
+                alreadyMonthly={e.billingMode === "MONTHLY"}
+                monthly={e.billingMode === "MONTHLY" ? centsToInput(e.unitPriceCents) : ""}
+                firstDueDate={e.billingMode === "MONTHLY" && e.firstDueDate ? dateOnlyToString(e.firstDueDate) : ""}
+              >
+                {perSession ? (
+                  <>
+                    <TextField
+                      name="unitPrice" label="Valor por sessão (R$)" required inputMode="decimal"
+                      defaultValue={centsToInput(e.unitPriceCents)}
+                      hint="Recalcula as cobranças ainda não pagas"
+                    />
+                    <TextField
+                      name="discount" label="Desconto total (R$)" inputMode="decimal"
+                      defaultValue={e.discountCents ? centsToInput(e.discountCents) : ""}
+                    />
+                  </>
+                ) : (
+                  <p className="rounded-lg bg-canvas px-3 py-2 text-xs text-muted sm:col-span-2">
+                    Este lançamento tem{" "}
+                    {e.billingMode === "MONTHLY" ? "mensalidade fixa" : e.billingMode === "SINGLE" ? "cobrança única" : "cobrança parcelada"}
+                    : ajuste os valores e vencimentos em <strong>Contas a receber</strong>.
+                  </p>
+                )}
+              </AbaFields>
               <TextareaField name="notes" label="Observações" span={2} rows={3} defaultValue={e.notes} />
             </FormGrid>
             <FormActions>

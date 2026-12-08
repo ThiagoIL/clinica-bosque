@@ -1,6 +1,7 @@
 import { db } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
 import { hasAccess, loadSnapshot } from "@/lib/access";
+import { canOpenPatient } from "@/lib/scope";
 
 export const dynamic = "force-dynamic";
 
@@ -14,6 +15,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
   const { id } = await params;
   const file = await db.patientFile.findUnique({ where: { id } });
   if (!file) return new Response("Arquivo não encontrado", { status: 404 });
+  if (!(await canOpenPatient(user.id, file.patientId))) return new Response("Sem permissão", { status: 403 });
 
   const inlineAllowed = file.mimeType === "application/pdf" || file.mimeType.startsWith("image/");
   const inline = inlineAllowed && new URL(request.url).searchParams.get("inline") === "1";

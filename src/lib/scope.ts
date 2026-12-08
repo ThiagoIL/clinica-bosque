@@ -19,3 +19,20 @@ export async function assertOwnProfessional(userId: string, professionalId: stri
     throw new UserError("Você só pode mexer nos seus próprios atendimentos e lançamentos.");
   }
 }
+
+/** Pacientes que aparecem para o profissional restrito: os que têm agenda com ele. */
+export const patientsOfProfessional = (professionalId: string) => ({
+  appointments: { some: { professionalId, status: { not: "CANCELED" as const } } },
+});
+
+/**
+ * Pode abrir a ficha? O profissional restrito abre os pacientes da agenda dele e os que ainda não têm
+ * agenda com ninguém (ex.: o que acabou de cadastrar).
+ */
+export async function canOpenPatient(userId: string, patientId: string) {
+  const own = await ownProfessionalId(userId);
+  if (!own) return true;
+  return (await db.patient.count({
+    where: { id: patientId, OR: [patientsOfProfessional(own), { appointments: { none: {} } }] },
+  })) > 0;
+}

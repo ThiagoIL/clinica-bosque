@@ -25,11 +25,15 @@ import { deletePatient, deletePatientFile, savePatientFinancial, uploadPatientFi
 import { engagementStatusLabels } from "@/lib/labels";
 import { getAccess } from "@/lib/auth";
 import { levelOf } from "@/lib/access";
+import { canOpenPatient } from "@/lib/scope";
 
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const patient = await db.patient.findUnique({ where: { id }, select: { name: true } });
-  return { title: patient?.name ?? "Paciente" };
+  // o título da aba também não pode mostrar o nome de quem o profissional não vê
+  const { user } = await getAccess();
+  const visible = !!user && (await canOpenPatient(user.id, id));
+  return { title: (visible && patient?.name) || "Paciente" };
 }
 
 const TABS = [
@@ -57,6 +61,7 @@ export default async function PatientPage({
   if (!patient) notFound();
 
   const access = await getAccess();
+  if (access.user && !(await canOpenPatient(access.user.id, id))) notFound();
   const canLaunch = levelOf(access, "LANCAMENTOS") === "EDIT";
   const canAgenda = levelOf(access, "AGENDA") !== "NONE";
   const canFinance = levelOf(access, "FINANCEIRO") !== "NONE";
