@@ -35,10 +35,10 @@ const NAV: NavGroup[] = [
     title: "Financeiro",
     icon: Wallet,
     items: [
-      { href: "/financeiro/painel", label: "Painel financeiro", access: "FINANCEIRO" },
+      { href: "/financeiro/painel", label: "Painel financeiro", access: "ADMIN" },
       { href: "/financeiro/receber", label: "Contas a receber", access: "FINANCEIRO" },
       { href: "/financeiro/pagar", label: "Contas a pagar", access: "FINANCEIRO" },
-      { href: "/financeiro/fluxo", label: "Fluxo de caixa", access: "FINANCEIRO" },
+      { href: "/financeiro/fluxo", label: "Fluxo de caixa", access: "ADMIN" },
       { href: "/financeiro/contas", label: "Contas e categorias", access: "FINANCEIRO" },
     ],
   },

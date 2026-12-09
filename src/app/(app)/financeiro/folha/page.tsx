@@ -5,8 +5,8 @@ import { payTypeLabels } from "@/lib/labels";
 import { getAccess } from "@/lib/auth";
 import { levelOf } from "@/lib/access";
 import {
-  computePayroll, formatHours, getFinanceSettings, isMonthString, monthLabel, nextPayrollMonth, payrollDueDate,
-  percent, periodRange, shiftMonth, type PayrollRow,
+  computePayroll, cycleFromParam, cycleParam, dueDayOf, formatHours, getFinanceSettings, isMonthString, monthLabel,
+  nextPayrollMonth, payrollDueDate, percent, periodRange, shiftMonth, type PayrollRow,
 } from "@/lib/payroll";
 import { formatDate } from "@/lib/dates";
 import { ActionForm, FormActions, FormGrid, SubmitButton, TextField } from "@/components/ui/form-kit";
@@ -28,14 +28,17 @@ export default async function PayrollPage({
 }) {
   const sp = await searchParams;
   const raw = param(sp.month);
-  const month = isMonthString(raw) ? raw : nextPayrollMonth((await getFinanceSettings()).payrollDueDay);
+  const cycle = cycleFromParam(param(sp.folha));
+  const clt = cycle === "DAY_5";
+  const folha = cycleParam(cycle);
+  const month = isMonthString(raw) ? raw : nextPayrollMonth(dueDayOf(await getFinanceSettings(), cycle));
   const access = await getAccess();
   const canEdit = levelOf(access, "FINANCEIRO") === "EDIT";
 
-  const payroll = await computePayroll(month);
+  const payroll = await computePayroll(month, undefined, cycle);
   const { rows, totals, settings, entries } = payroll;
   const { first, last } = periodRange(month, settings.periodStartDay);
-  const due = payrollDueDate(month, settings.payrollDueDay);
+  const due = payrollDueDate(month, dueDayOf(settings, cycle));
   const inssEntry = entries.find((e) => e.item === "INSS");
   const invoiceEntry = entries.find((e) => e.item === "INVOICE_TAX");
   const pending = rows.filter((r) => {
@@ -50,17 +53,31 @@ export default async function PayrollPage({
       />
       <PayablesTabs current="folha" />
 
+      <div className="mb-4 inline-flex rounded-lg border border-line bg-white p-0.5 text-sm">
+        {([["DAY_10", "Folha do dia 10"], ["DAY_5", "Folha do dia 5 (CLT)"]] as const).map(([c, label]) => (
+          <Link
+            key={c}
+            href={`/financeiro/folha?folha=${cycleParam(c)}`}
+            className={c === cycle ? "rounded-md bg-brand-700 px-3 py-1.5 font-medium text-white" : "rounded-md px-3 py-1.5 text-ink/80 hover:bg-black/5"}
+          >
+            {label}
+          </Link>
+        ))}
+      </div>
+
       <div className="mb-4 flex flex-wrap items-center gap-2">
-        <Link href={`/financeiro/folha?month=${shiftMonth(month, -1)}`} className="btn btn-outline btn-sm" aria-label="Mês anterior">
+        <Link href={`/financeiro/folha?folha=${folha}&month=${shiftMonth(month, -1)}`} className="btn btn-outline btn-sm" aria-label="Mês anterior">
           <ChevronLeft className="size-4" />
         </Link>
-        <MonthPicker month={month} basePath="/financeiro/folha" label="Mês da folha" />
-        <Link href={`/financeiro/folha?month=${shiftMonth(month, 1)}`} className="btn btn-outline btn-sm" aria-label="Próximo mês">
+        <MonthPicker month={month} basePath="/financeiro/folha" extra={`folha=${folha}`} label="Mês da folha" />
+        <Link href={`/financeiro/folha?folha=${folha}&month=${shiftMonth(month, 1)}`} className="btn btn-outline btn-sm" aria-label="Próximo mês">
           <ChevronRight className="size-4" />
         </Link>
         <span className="ml-2 text-sm text-muted">
-          <strong>Pagamento em {formatDate(due)}</strong> · atendimentos com o paciente presente de {formatDate(first)} a{" "}
-          {formatDate(last)}
+          <strong>Pagamento em {formatDate(due)}</strong>
+          {clt
+            ? " · CLT: valor fixo mensal"
+            : <> · atendimentos com o paciente presente de {formatDate(first)} a {formatDate(last)}</>}
         </span>
       </div>
 
@@ -82,6 +99,7 @@ export default async function PayrollPage({
         <Card className="mb-4">
           <ActionForm action={generatePayroll} className="flex flex-wrap items-center gap-3">
             <input type="hidden" name="month" value={month} />
+            <input type="hidden" name="cycle" value={cycle} />
             <div className="min-w-0 flex-1 text-sm">
               <p className="font-medium">
                 {entries.length === 0
@@ -112,7 +130,9 @@ export default async function PayrollPage({
       {rows.length === 0 ? (
         <EmptyState
           title="Nada na folha deste mês"
-          description="Entram os profissionais com forma de pagamento configurada (Profissionais › Financeiro) e atendimentos com o paciente presente, além das contas avulsas dos favorecidos."
+          description={clt
+            ? "Entram os profissionais marcados como folha do dia 5 (CLT) em Profissionais › Financeiro, com o valor fixo mensal."
+            : "Entram os profissionais da folha do dia 10 com forma de pagamento configurada (Profissionais › Financeiro) e atendimentos com o paciente presente, além das contas avulsas dos favorecidos."}
         />
       ) : (
         <div className="table-wrap table-fit">
@@ -180,7 +200,8 @@ export default async function PayrollPage({
             <TextField name="inss" label="INSS fixo (R$)" inputMode="decimal" required defaultValue={centsToInput(settings.inssCents)} />
             <TextField name="invoiceRate" label="Nota (%)" type="number" min={0} max={100} required defaultValue={settings.invoiceRateBp / 100} />
             <TextField name="periodStartDay" label="Período começa no dia" type="number" min={1} max={28} required defaultValue={settings.periodStartDay} />
-            <TextField name="payrollDueDay" label="Dia do pagamento" type="number" min={1} max={31} required defaultValue={settings.payrollDueDay} />
+            <TextField name="payrollDueDay" label="Pagamento da folha do dia 10" type="number" min={1} max={31} required defaultValue={settings.payrollDueDay} />
+            <TextField name="cltDueDay" label="Pagamento da folha CLT" type="number" min={1} max={31} required defaultValue={settings.cltDueDay} />
           </FormGrid>
           {canEdit && (
             <FormActions>

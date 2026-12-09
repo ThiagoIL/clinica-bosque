@@ -90,6 +90,7 @@ export async function deleteProfessional(_: FormState, formData: FormData): Prom
 
 const paySchema = z.object({
   id: z.string().min(1),
+  payrollCycle: optionalEnum(["DAY_10", "DAY_5"] as const),
   payType: optionalEnum(["HOURLY", "PER_SESSION", "MONTHLY"] as const),
   payRate: optionalMoney(),
   withholdsInss: checkbox(),
@@ -105,7 +106,10 @@ const paySchema = z.object({
 export async function saveProfessionalPay(_: FormState, formData: FormData): Promise<FormState> {
   const parsed = parseForm(paySchema, formData);
   if (parsed.state) return parsed.state;
-  const { id, payType, payRate, withholdsInss, issuesInvoice, ownFeeType, ownFee } = parsed.data;
+  const { id, payRate, withholdsInss, issuesInvoice, ownFeeType, ownFee } = parsed.data;
+  const payrollCycle = parsed.data.payrollCycle ?? "DAY_10";
+  // folha do dia 5 (CLT): sempre valor fixo mensal
+  const payType = payrollCycle === "DAY_5" ? ("MONTHLY" as const) : parsed.data.payType;
 
   let ownFeeCents: number | null = null;
   let ownFeeBp: number | null = null;
@@ -138,7 +142,7 @@ export async function saveProfessionalPay(_: FormState, formData: FormData): Pro
     await db.$transaction([
       db.professional.update({
         where: { id },
-        data: { payType, payRateCents: payType ? payRate : null, withholdsInss, issuesInvoice, ownFeeType, ownFeeCents, ownFeeBp },
+        data: { payrollCycle, payType, payRateCents: payType ? payRate : null, withholdsInss, issuesInvoice, ownFeeType, ownFeeCents, ownFeeBp },
       }),
       db.professionalRate.deleteMany({ where: { professionalId: id } }),
       ...(payType && payType !== "MONTHLY"

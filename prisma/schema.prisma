@@ -144,6 +144,12 @@ enum PayrollItem {
   OWN_FEE
 }
 
+/// Em qual folha o profissional é pago: a do dia 10 (por atendimentos) ou a do dia 5 (CLT, valor fixo mensal).
+enum PayrollCycle {
+  DAY_10
+  DAY_5
+}
+
 /// Linha do DRE em que entram as contas da categoria.
 enum DreGroup {
   REVENUE
@@ -412,6 +418,8 @@ model Professional {
   payRateCents   Int?
   /// Desconta o INSS (valor fixo configurado) do valor a pagar.
   withholdsInss  Boolean   @default(false)
+  /// Folha do dia 10 (atendimentos) ou do dia 5 (CLT: valor fixo mensal).
+  payrollCycle   PayrollCycle @default(DAY_10)
   /// Emite nota fiscal: 5% do bruto, descontados do valor do profissional.
   issuesInvoice  Boolean   @default(false)
   /// Atendimentos próprios: quanto paga à clínica por atendimento (valor fixo) ou percentual do valor do paciente.
@@ -649,6 +657,8 @@ model FinanceSettings {
   periodStartDay Int      @default(4)
   /// Dia do mês M em que vencem as contas da folha.
   payrollDueDay  Int      @default(10)
+  /// Dia do mês em que vence a folha dos CLT (valor fixo mensal).
+  cltDueDay      Int      @default(5)
   updatedAt      DateTime @updatedAt
 }
 
@@ -720,6 +730,8 @@ model FinancialEntry {
   /// Conta gerada pela Folha de pagamento: mês do pagamento ("2026-12") e o que ela paga.
   payrollMonth      String?
   payrollItem       PayrollItem?
+  /// Folha a que a conta pertence (só vale quando há payrollItem).
+  payrollCycle      PayrollCycle @default(DAY_10)
   notes             String?
   createdAt         DateTime       @default(now())
   updatedAt         DateTime       @updatedAt

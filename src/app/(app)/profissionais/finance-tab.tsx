@@ -7,6 +7,7 @@ import { ActionForm, CheckboxField, FormActions, FormGrid, SelectField, SubmitBu
 import { Stat } from "@/components/ui/primitives";
 import { saveProfessionalPay } from "./actions";
 import { ServiceRates } from "./service-rates";
+import { PayFields } from "./pay-fields";
 
 /**
  * Aba Financeiro do cadastro do profissional: quanto ele recebe (por hora, por atendimento ou mensal),
@@ -15,18 +16,20 @@ import { ServiceRates } from "./service-rates";
 export async function ProfessionalFinanceTab({ professionalId, canEdit }: { professionalId: string; canEdit: boolean }) {
   const month = openPayrollMonth((await getFinanceSettings()).periodStartDay);
   const previous = shiftMonth(month, -1);
-  const [p, services, now, before] = await Promise.all([
+  const [p, services] = await Promise.all([
     db.professional.findUniqueOrThrow({
       where: { id: professionalId },
       select: {
-        payType: true, payRateCents: true, withholdsInss: true, issuesInvoice: true,
+        payrollCycle: true, payType: true, payRateCents: true, withholdsInss: true, issuesInvoice: true,
         ownFeeType: true, ownFeeCents: true, ownFeeBp: true,
         rates: { select: { serviceId: true, rateCents: true } },
       },
     }),
     db.service.findMany({ orderBy: { name: "asc" }, select: { id: true, name: true, active: true } }),
-    computePayroll(month, professionalId),
-    computePayroll(previous, professionalId),
+  ]);
+  const [now, before] = await Promise.all([
+    computePayroll(month, professionalId, p.payrollCycle),
+    computePayroll(previous, professionalId, p.payrollCycle),
   ]);
   const rateOf = new Map(p.rates.map((r) => [r.serviceId, r.rateCents]));
   // serviços inativos só aparecem se já tiverem valor
@@ -41,7 +44,7 @@ export async function ProfessionalFinanceTab({ professionalId, canEdit }: { prof
           return (
             <Stat
               key={m}
-              label={`Folha ${monthLabel(m)}${m === month ? " (até agora)" : ""}`}
+              label={`Folha ${p.payrollCycle === "DAY_5" ? "dia 5 " : ""}${monthLabel(m)}${m === month ? " (até agora)" : ""}`}
               value={formatMoney(row?.totalCents ?? 0)}
               hint={
                 row
@@ -56,7 +59,7 @@ export async function ProfessionalFinanceTab({ professionalId, canEdit }: { prof
                     ].filter(Boolean).join(" · ")
                   : "nada no mês"
               }
-              href={`/financeiro/folha?month=${m}`}
+              href={`/financeiro/folha?folha=${p.payrollCycle === "DAY_5" ? 5 : 10}&month=${m}`}
             />
           );
         })}
@@ -66,40 +69,36 @@ export async function ProfessionalFinanceTab({ professionalId, canEdit }: { prof
         <input type="hidden" name="id" value={professionalId} />
         <h3 className="mb-1 text-sm font-medium">Atendimentos da clínica: o que o profissional recebe</h3>
         <p className="mb-3 text-xs text-muted">Do valor calculado são descontados a nota e o INSS marcados abaixo.</p>
-        <FormGrid>
-          <SelectField
-            name="payType" label="Forma de pagamento" placeholder="Não entra na folha"
-            options={Object.entries(payTypeLabels).map(([value, label]) => ({ value, label }))}
-            defaultValue={p.payType ?? ""}
-            hint="Por hora: duração de cada atendimento com o paciente presente × valor da hora."
-          />
-          <TextField
-            name="payRate" label="Valor padrão (R$)" inputMode="decimal"
-            defaultValue={p.payRateCents ? centsToInput(p.payRateCents) : ""}
-            hint="Valor da hora, do atendimento ou do mês, conforme a forma de pagamento"
-          />
-          <div />
-          <CheckboxField
-            name="withholdsInss" label={`Descontar INSS (${formatMoney(settings.inssCents)})`}
-            defaultChecked={p.withholdsInss}
-            hint="Valor fixo por folha, descontado do profissional"
-          />
-          <CheckboxField
-            name="issuesInvoice" label={`Emite nota (${percent(settings.invoiceRateBp)})`}
-            defaultChecked={p.issuesInvoice}
-            hint="Percentual sobre o bruto, descontado do profissional"
-          />
-        </FormGrid>
-
-        {shownServices.length > 0 && (
-          <ServiceRates
-            key={professionalId}
-            services={shownServices.map((s) => ({ id: s.id, name: s.active ? s.name : `${s.name} (inativo)` }))}
-            initial={shownServices
-              .filter((s) => rateOf.has(s.id))
-              .map((s) => ({ serviceId: s.id, value: centsToInput(rateOf.get(s.id)!) }))}
-          />
-        )}
+        <PayFields
+          payrollCycle={p.payrollCycle}
+          payType={p.payType ?? ""}
+          payRate={p.payRateCents ? centsToInput(p.payRateCents) : ""}
+          payTypeOptions={Object.entries(payTypeLabels).map(([value, label]) => ({ value, label }))}
+        >
+          {shownServices.length > 0 && (
+            <ServiceRates
+              key={professionalId}
+              services={shownServices.map((s) => ({ id: s.id, name: s.active ? s.name : `${s.name} (inativo)` }))}
+              initial={shownServices
+                .filter((s) => rateOf.has(s.id))
+                .map((s) => ({ serviceId: s.id, value: centsToInput(rateOf.get(s.id)!) }))}
+            />
+          )}
+        </PayFields>
+        <div className="mt-4">
+          <FormGrid>
+            <CheckboxField
+              name="withholdsInss" label={`Descontar INSS (${formatMoney(settings.inssCents)})`}
+              defaultChecked={p.withholdsInss}
+              hint="Valor fixo por folha, descontado do profissional"
+            />
+            <CheckboxField
+              name="issuesInvoice" label={`Emite nota (${percent(settings.invoiceRateBp)})`}
+              defaultChecked={p.issuesInvoice}
+              hint="Percentual sobre o bruto, descontado do profissional"
+            />
+          </FormGrid>
+        </div>
 
         <div className="mt-6 border-t border-line pt-4">
           <h3 className="mb-1 text-sm font-medium">Atendimentos próprios: o que o profissional paga à clínica</h3>

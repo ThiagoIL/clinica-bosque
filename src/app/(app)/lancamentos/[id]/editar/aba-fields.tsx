@@ -1,11 +1,12 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import { CheckboxField, TextField } from "@/components/ui/form-kit";
+import { CheckboxField, SelectField, TextField } from "@/components/ui/form-kit";
 
 /**
- * "Paciente ABA" na edição: marcado, mostra os mesmos campos do novo lançamento (mensalidade e 1º vencimento)
- * no lugar do valor por sessão. Serve para colocar a mensalidade em lançamentos ABA antigos.
+ * "Paciente ABA" na edição: marcado, pergunta se a cobrança é por atendimento ou por mensalidade.
+ * Na mensalidade aparecem mensalidade e 1º vencimento no lugar do valor por sessão; serve para colocar a
+ * mensalidade em lançamentos ABA antigos. Quem já é mensalidade segue mensalidade.
  */
 export function AbaFields({
   defaultChecked,
@@ -22,12 +23,23 @@ export function AbaFields({
   children: ReactNode;
 }) {
   const [aba, setAba] = useState(defaultChecked);
+  const [chargeBy, setChargeBy] = useState(alreadyMonthly ? "MONTHLY" : "SESSION");
   return (
     <>
       <div className="sm:col-span-2" onChange={(e) => setAba((e.target as HTMLInputElement).checked)}>
         <CheckboxField name="aba" label="Paciente ABA" defaultChecked={defaultChecked} hint="Pacote com mensalidade fixa; cérebro na agenda" />
       </div>
-      {aba ? (
+      {aba && !alreadyMonthly && (
+        <SelectField
+          name="chargeBy" label="Cobrança do ABA" allowEmpty={false} span={2}
+          options={[
+            { value: "SESSION", label: "Por atendimento" },
+            { value: "MONTHLY", label: "Mensalidade" },
+          ]}
+          value={chargeBy} onChange={setChargeBy}
+        />
+      )}
+      {aba && chargeBy === "MONTHLY" ? (
         <>
           <TextField
             name="monthly" label="Mensalidade (R$)" inputMode="decimal" defaultValue={monthly}

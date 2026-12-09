@@ -97,7 +97,7 @@ export default async function EntriesPage({
     // resumo da folha em aberto: por mês e item (profissionais, INSS, nota)
     showPayrollSummary
       ? db.financialEntry.groupBy({
-          by: ["payrollMonth", "payrollItem"],
+          by: ["payrollMonth", "payrollCycle", "payrollItem"],
           where: { kind: "EXPENSE", status: "PENDING", payrollItem: { not: null } },
           _sum: { amountCents: true },
           _count: { _all: true },
@@ -106,7 +106,8 @@ export default async function EntriesPage({
       : Promise.resolve([]),
     getFinanceOptions(kind),
   ]);
-  const payrollMonths = [...new Set(payrollOpen.map((g) => g.payrollMonth!))].sort();
+  // uma linha por folha (mês + dia 10 ou dia 5)
+  const payrollMonths = [...new Set(payrollOpen.map((g) => `${g.payrollMonth!}|${g.payrollCycle}`))].sort();
 
   const pending = byStatus.find((s) => s.status === "PENDING")?._sum.amountCents ?? 0;
   const paid = byStatus.find((s) => s.status === "PAID")?._sum.paidAmountCents ?? 0;
@@ -150,21 +151,23 @@ export default async function EntriesPage({
                 </tr>
               </thead>
               <tbody>
-                {payrollMonths.map((m) => {
-                  const of = (item: string) => payrollOpen.find((g) => g.payrollMonth === m && g.payrollItem === item);
+                {payrollMonths.map((key) => {
+                  const [m, cycle] = key.split("|");
+                  const same = (g: (typeof payrollOpen)[number]) => g.payrollMonth === m && g.payrollCycle === cycle;
+                  const of = (item: string) => payrollOpen.find((g) => same(g) && g.payrollItem === item);
                   const pay = of("PAY");
                   const inss = of("INSS");
                   const nota = of("INVOICE_TAX");
                   const due = payrollOpen
-                    .filter((g) => g.payrollMonth === m)
+                    .filter(same)
                     .map((g) => g._min.dueDate!)
                     .sort((a, b) => +a - +b)[0];
                   const sum = [pay, inss, nota].reduce((acc, g) => acc + (g?._sum.amountCents ?? 0), 0);
                   return (
-                    <tr key={m}>
+                    <tr key={key}>
                       <td>
-                        <Link href={`/financeiro/folha?month=${m}`} className="font-medium text-brand-800 hover:underline">
-                          {monthLabel(m)}
+                        <Link href={`/financeiro/folha?folha=${cycle === "DAY_5" ? 5 : 10}&month=${m}`} className="font-medium text-brand-800 hover:underline">
+                          {monthLabel(m)}{cycle === "DAY_5" ? " · dia 5 (CLT)" : ""}
                         </Link>
                       </td>
                       <td className="whitespace-nowrap">{formatDate(due)}</td>

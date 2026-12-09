@@ -1,5 +1,5 @@
 import "server-only";
-import type { PayrollItem, PayType, Prisma } from "@/generated/prisma/client";
+import type { PayrollCycle, PayrollItem, PayType, Prisma } from "@/generated/prisma/client";
 import { db } from "@/lib/db";
 import { addDays, dateOnly, endOfMonth, todayString, zoned } from "@/lib/dates";
 
@@ -15,11 +15,21 @@ import { addDays, dateOnly, endOfMonth, todayString, zoned } from "@/lib/dates";
  * paciente, também descontado. Se os descontos passarem do bruto, o saldo vira conta a receber.
  */
 
-export type FinanceSettingsValues = { inssCents: number; invoiceRateBp: number; periodStartDay: number; payrollDueDay: number };
+export type FinanceSettingsValues = {
+  inssCents: number; invoiceRateBp: number; periodStartDay: number; payrollDueDay: number; cltDueDay: number;
+};
 
 export const DEFAULT_FINANCE_SETTINGS: FinanceSettingsValues = {
-  inssCents: 17831, invoiceRateBp: 500, periodStartDay: 4, payrollDueDay: 10,
+  inssCents: 17831, invoiceRateBp: 500, periodStartDay: 4, payrollDueDay: 10, cltDueDay: 5,
 };
+
+/** As duas folhas: a do dia 10 (atendimentos) e a do dia 5 (CLT, valor fixo mensal). */
+export const PAYROLL_CYCLES: PayrollCycle[] = ["DAY_10", "DAY_5"];
+export const isPayrollCycle = (v: string | undefined | null): v is PayrollCycle => v === "DAY_10" || v === "DAY_5";
+/** Valor do parâmetro `folha` na URL: 10 ou 5. */
+export const cycleParam = (c: PayrollCycle) => (c === "DAY_5" ? "5" : "10");
+export const cycleFromParam = (v: string | undefined | null): PayrollCycle => (v === "5" ? "DAY_5" : "DAY_10");
+export const dueDayOf = (s: FinanceSettingsValues, c: PayrollCycle) => (c === "DAY_5" ? s.cltDueDay : s.payrollDueDay);
 
 export async function getFinanceSettings(): Promise<FinanceSettingsValues> {
   const s = await db.financeSettings.findUnique({ where: { id: "singleton" } });
@@ -102,6 +112,7 @@ export type PayrollRow = {
 
 export type Payroll = {
   month: string;
+  cycle: PayrollCycle;
   settings: FinanceSettingsValues;
   rows: PayrollRow[];
   /** totalCents soma o que a clínica paga; owedCents, o que os profissionais devem a ela */
@@ -113,7 +124,7 @@ export type Payroll = {
   entries: { id: string; item: PayrollItem; status: string; amountCents: number; professionalId: string | null }[];
 };
 
-export async function computePayroll(month: string, onlyProfessionalId?: string): Promise<Payroll> {
+export async function computePayroll(month: string, onlyProfessionalId?: string, cycle: PayrollCycle = "DAY_10"): Promise<Payroll> {
   const settings = await getFinanceSettings();
   const { first, last, start, end } = periodRange(month, settings.periodStartDay);
   const byProfessional = onlyProfessionalId ? { professionalId: onlyProfessionalId } : {};
@@ -127,7 +138,7 @@ export async function computePayroll(month: string, onlyProfessionalId?: string)
       },
     }),
     db.professional.findMany({
-      where: onlyProfessionalId ? { id: onlyProfessionalId } : {},
+      where: { payrollCycle: cycle, ...(onlyProfessionalId ? { id: onlyProfessionalId } : {}) },
       select: {
         id: true, name: true, role: true, active: true, payType: true, payRateCents: true,
         withholdsInss: true, issuesInvoice: true, ownFeeType: true, ownFeeCents: true, ownFeeBp: true,
@@ -144,7 +155,7 @@ export async function computePayroll(month: string, onlyProfessionalId?: string)
       _sum: { amountCents: true },
     }),
     db.financialEntry.findMany({
-      where: { payrollMonth: month, payrollItem: { not: null }, status: { not: "CANCELED" } },
+      where: { payrollMonth: month, payrollCycle: cycle, payrollItem: { not: null }, status: { not: "CANCELED" } },
       select: { id: true, payrollItem: true, status: true, amountCents: true, professionalId: true },
     }),
   ]);
@@ -234,6 +245,7 @@ export async function computePayroll(month: string, onlyProfessionalId?: string)
   const sum = (k: MoneyKey) => rows.reduce((s, r) => s + r[k], 0);
   return {
     month,
+    cycle,
     settings,
     rows,
     totals: {

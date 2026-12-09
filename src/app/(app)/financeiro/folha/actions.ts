@@ -6,10 +6,12 @@ import { db } from "@/lib/db";
 import { runAction } from "@/lib/action";
 import { integer, money, parseForm, UserError, type FormState } from "@/lib/form";
 import { formatMoney } from "@/lib/money";
-import { computePayroll, formatHours, isMonthString, monthLabel, payrollCategory, payrollDueDate } from "@/lib/payroll";
+import { computePayroll, dueDayOf, formatHours, isMonthString, monthLabel, payrollCategory, payrollDueDate } from "@/lib/payroll";
 
 const generateSchema = z.object({
   month: z.string().refine(isMonthString, "Mês inválido"),
+  /** folha do dia 10 (atendimentos) ou do dia 5 (CLT) */
+  cycle: z.enum(["DAY_10", "DAY_5"]).default("DAY_10"),
   /** vazio = todos os profissionais */
   professionalId: z.string().optional(),
 });
@@ -22,12 +24,12 @@ const generateSchema = z.object({
 export async function generatePayroll(_: FormState, formData: FormData): Promise<FormState> {
   const parsed = parseForm(generateSchema, formData);
   if (parsed.state) return parsed.state;
-  const { month, professionalId: only } = parsed.data;
+  const { month, cycle, professionalId: only } = parsed.data;
 
   return runAction("FINANCEIRO", formData, async () => {
-    const payroll = await computePayroll(month);
-    const dueDate = payrollDueDate(month, payroll.settings.payrollDueDay);
-    const label = monthLabel(month);
+    const payroll = await computePayroll(month, undefined, cycle);
+    const dueDate = payrollDueDate(month, dueDayOf(payroll.settings, cycle));
+    const label = cycle === "DAY_5" ? `dia 5 ${monthLabel(month)}` : monthLabel(month);
     let created = 0;
     let updated = 0;
     let locked = 0;
@@ -37,7 +39,7 @@ export async function generatePayroll(_: FormState, formData: FormData): Promise
       async function sync(item: PayrollItem, professionalId: string | null, amountCents: number, description: string, notes: string | null) {
         const kind = item === "OWN_FEE" ? ("INCOME" as const) : ("EXPENSE" as const);
         const existing = await tx.financialEntry.findFirst({
-          where: { kind, payrollMonth: month, payrollItem: item, professionalId, status: { not: "CANCELED" } },
+          where: { kind, payrollMonth: month, payrollCycle: cycle, payrollItem: item, professionalId, status: { not: "CANCELED" } },
         });
         if (existing && existing.status === "PAID") {
           if (existing.amountCents !== amountCents) locked += 1;
@@ -55,7 +57,7 @@ export async function generatePayroll(_: FormState, formData: FormData): Promise
           const category = await payrollCategory(tx, item);
           await tx.financialEntry.create({
             data: {
-              kind, payrollMonth: month, payrollItem: item, professionalId, categoryId: category.id,
+              kind, payrollMonth: month, payrollCycle: cycle, payrollItem: item, professionalId, categoryId: category.id,
               amountCents, description, notes, dueDate,
             },
           });
@@ -107,6 +109,7 @@ const settingsSchema = z.object({
   invoiceRate: integer("% da nota", 0, 100),
   periodStartDay: integer("Dia inicial do período", 1, 28),
   payrollDueDay: integer("Dia do pagamento", 1, 31),
+  cltDueDay: integer("Dia do pagamento dos CLT", 1, 31),
 });
 
 export async function saveFinanceSettings(_: FormState, formData: FormData): Promise<FormState> {
@@ -114,7 +117,7 @@ export async function saveFinanceSettings(_: FormState, formData: FormData): Pro
   if (parsed.state) return parsed.state;
   const d = parsed.data;
   return runAction("FINANCEIRO", formData, async () => {
-    const data = { inssCents: d.inss, invoiceRateBp: d.invoiceRate * 100, periodStartDay: d.periodStartDay, payrollDueDay: d.payrollDueDay };
+    const data = { inssCents: d.inss, invoiceRateBp: d.invoiceRate * 100, periodStartDay: d.periodStartDay, payrollDueDay: d.payrollDueDay, cltDueDay: d.cltDueDay };
     await db.financeSettings.upsert({ where: { id: "singleton" }, update: data, create: { id: "singleton", ...data } });
     return { success: "Parâmetros da folha salvos. Gere a folha de novo para atualizar as contas em aberto." };
   });

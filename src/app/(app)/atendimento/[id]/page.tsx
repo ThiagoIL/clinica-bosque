@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { db } from "@/lib/db";
 import { requireUser } from "@/lib/auth";
+import { evolutionVisibility } from "@/lib/scope";
 import { formatDate, formatDateTime, formatTime, localParts } from "@/lib/dates";
 import { appointmentStatusLabel } from "@/lib/labels";
 import { appointmentTone } from "@/lib/status";
@@ -45,7 +46,7 @@ export default async function AttendanceDetailPage({ params }: { params: Promise
   }
 
   const previous = await db.evolution.findMany({
-    where: { patientId: appointment.patientId, NOT: { appointmentId: appointment.id } },
+    where: { patientId: appointment.patientId, NOT: { appointmentId: appointment.id }, ...(await evolutionVisibility(user.id)).where },
     orderBy: { appointment: { startsAt: "desc" } },
     take: 8,
     include: {
@@ -74,7 +75,7 @@ export default async function AttendanceDetailPage({ params }: { params: Promise
 
       <div className="grid gap-6 lg:grid-cols-[1fr_24rem]">
         <div className="space-y-6">
-          <Card title="Evolução deste atendimento" description="Registre o que foi feito e observado. Fica no histórico do paciente, visível a todos os profissionais.">
+          <Card title="Evolução deste atendimento" description="Registre o que foi feito e observado. Fica no histórico do paciente e só você e o administrador podem ler.">
             <ActionForm action={saveEvolution}>
               <input type="hidden" name="appointmentId" value={appointment.id} />
               <TextareaField name="content" label="Anotações / evolução" rows={12} required defaultValue={appointment.evolution?.content} />
@@ -106,7 +107,7 @@ export default async function AttendanceDetailPage({ params }: { params: Promise
 
         <Card
           title="Evoluções anteriores"
-          description="Do mesmo paciente, de todos os profissionais"
+          description={me?.role === "ADMIN" ? "Do mesmo paciente, de todos os profissionais" : "Do mesmo paciente, só as suas"}
           actions={<Link href={`/pacientes/${appointment.patient.id}?tab=sessoes`} className="text-sm text-brand-700 hover:underline">Ver todas</Link>}
         >
           {previous.length === 0 ? (

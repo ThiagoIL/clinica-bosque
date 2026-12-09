@@ -36,3 +36,14 @@ export async function canOpenPatient(userId: string, patientId: string) {
     where: { id: patientId, OR: [patientsOfProfessional(own), { appointments: { none: {} } }] },
   })) > 0;
 }
+
+/**
+ * Filtro das evoluções que o usuário pode ler: o administrador vê todas; os demais, só as que o próprio
+ * profissional registrou (quem não está ligado a um profissional não vê nenhuma).
+ */
+export async function evolutionVisibility(userId: string) {
+  const user = await db.user.findUnique({ where: { id: userId }, select: { role: true, professionalId: true } });
+  if (user?.role === "ADMIN") return { all: true as const, professionalId: null, where: {} };
+  const professionalId = user?.professionalId ?? null;
+  return { all: false as const, professionalId, where: { professionalId: professionalId ?? "none" } };
+}

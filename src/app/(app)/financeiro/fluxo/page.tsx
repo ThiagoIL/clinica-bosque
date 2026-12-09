@@ -1,4 +1,5 @@
 import { db } from "@/lib/db";
+import { requireAdmin } from "@/lib/auth";
 import {
   dateOnly, dateOnlyToString, endOfMonth, formatDate, isDateString, monthName, startOfMonth,
   startOfWeek, todayString,
@@ -16,6 +17,7 @@ export default async function CashFlowPage({
 }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
+  await requireAdmin(); // painel e fluxo de caixa: somente administradores
   const sp = await searchParams;
   const today = todayString();
   const from = isDateString(param(sp.from)) ? param(sp.from)! : startOfMonth(today);

@@ -25,7 +25,7 @@ import { deletePatient, deletePatientFile, savePatientFinancial, uploadPatientFi
 import { engagementStatusLabels } from "@/lib/labels";
 import { getAccess } from "@/lib/auth";
 import { levelOf } from "@/lib/access";
-import { canOpenPatient } from "@/lib/scope";
+import { canOpenPatient, evolutionVisibility } from "@/lib/scope";
 
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -189,6 +189,8 @@ async function SessionsTab({ patientId, sp }: { patientId: string; sp: Record<st
       : {}),
   };
 
+  const { user: viewer } = await getAccess();
+  const seeEvolutions = viewer ? await evolutionVisibility(viewer.id) : null;
   const [appointments, total, professionalsOfPatient, evolutions, legacyNotes] = await Promise.all([
     db.appointment.findMany({
       where,
@@ -209,7 +211,7 @@ async function SessionsTab({ patientId, sp }: { patientId: string; sp: Record<st
       select: { professional: { select: { id: true, name: true } } },
     }),
     db.evolution.findMany({
-      where: { patientId },
+      where: { patientId, ...(seeEvolutions?.where ?? { professionalId: "none" }) },
       orderBy: { appointment: { startsAt: "desc" } },
       take: 100,
       include: {
@@ -220,7 +222,7 @@ async function SessionsTab({ patientId, sp }: { patientId: string; sp: Record<st
       },
     }),
     db.patientNote.findMany({
-      where: { patientId },
+      where: { patientId, ...(seeEvolutions?.all ? {} : { authorId: viewer?.id ?? "none" }) },
       orderBy: { createdAt: "desc" },
       take: 50,
       include: { author: { select: { name: true } } },
@@ -267,7 +269,7 @@ async function SessionsTab({ patientId, sp }: { patientId: string; sp: Record<st
       </div>
 
       <div className="space-y-6">
-        <Card title="Evoluções" description="Registros de todos os profissionais, do mais recente ao mais antigo">
+        <Card title="Evoluções" description={seeEvolutions?.all ? "Registros de todos os profissionais, do mais recente ao mais antigo" : "Somente as suas evoluções, do mais recente ao mais antigo"}>
           {evolutions.length === 0 ? (
             <p className="text-sm text-muted">
               Nenhuma evolução registrada. O profissional registra em <strong>Atendimento</strong> (ou pela Agenda).

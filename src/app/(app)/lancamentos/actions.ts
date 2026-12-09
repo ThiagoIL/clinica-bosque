@@ -37,8 +37,8 @@ const createSchema = z.object({
   startDate: dateField("Data"),
   startTime: timeField("Horário"),
   durationMinutes: integer("Duração", 5, 600),
-  /** paciente ABA é sempre mensalidade; atendimento próprio não gera cobrança (o campo nem aparece) */
-  billingMode: z.enum(["PER_SESSION", "SINGLE", "INSTALLMENTS", "MONTHLY"]).optional().default("PER_SESSION"),
+  /** atendimento próprio não gera cobrança (o campo nem aparece) */
+  billingMode: z.enum(["PER_SESSION", "SINGLE", "INSTALLMENTS"]).optional().default("PER_SESSION"),
   installments: z
     .string()
     .optional()
@@ -90,11 +90,9 @@ export async function createEngagement(_: FormState, formData: FormData): Promis
 
     // ── valores ──
     const own = d.ownership === "PROFESSIONAL";
-    const billingMode = d.aba ? ("MONTHLY" as const) : own || d.billingMode === "MONTHLY" ? ("PER_SESSION" as const) : d.billingMode;
-    // mensalidade: um valor fixo para cada mês que tem sessão
-    const months = [...new Set(dates.map((date) => date.slice(0, 7)))];
-    const gross = billingMode === "MONTHLY" ? months.length * d.unitPrice : quantity * d.unitPrice;
-    const discount = billingMode === "MONTHLY" ? 0 : (d.discount ?? 0);
+    const billingMode = own ? ("PER_SESSION" as const) : d.billingMode;
+    const gross = quantity * d.unitPrice;
+    const discount = d.discount ?? 0;
     if (discount > gross) {
       throw new UserError("O desconto não pode ser maior que o valor total.", { discount: "Maior que o total" });
     }
@@ -143,7 +141,7 @@ export async function createEngagement(_: FormState, formData: FormData): Promis
           untilDate: until ? dateOnly(until) : null,
           durationMinutes: d.durationMinutes,
           billingMode,
-          installments: billingMode === "INSTALLMENTS" ? d.installments : billingMode === "MONTHLY" ? months.length : 1,
+          installments: billingMode === "INSTALLMENTS" ? d.installments : 1,
           firstDueDate: billingMode === "PER_SESSION" ? null : dateOnly(d.firstDueDate ?? d.startDate),
           notes: d.notes,
         },
@@ -176,19 +174,7 @@ export async function createEngagement(_: FormState, formData: FormData): Promis
           categoryId: category?.id ?? null,
         };
 
-        if (billingMode === "MONTHLY") {
-          const first = d.firstDueDate ?? d.startDate;
-          await tx.financialEntry.createMany({
-            data: months.map((month, i) => ({
-              ...common,
-              description: `${service.name} — mensalidade ${month.slice(5)}/${month.slice(0, 4)} — ${patient.name}`,
-              amountCents: d.unitPrice,
-              dueDate: dateOnly(addMonths(first, i)),
-              installmentNumber: i + 1,
-              installmentTotal: months.length,
-            })),
-          });
-        } else if (billingMode === "PER_SESSION") {
+        if (billingMode === "PER_SESSION") {
           await tx.financialEntry.createMany({
             data: appointments.map((a, i) => ({
               ...common,
