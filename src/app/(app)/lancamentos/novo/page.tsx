@@ -45,12 +45,15 @@ export default async function NewEngagementPage({
 
   const date = param(sp.date);
   const time = param(sp.time);
+  // veio da agenda: o formulário volta para ela (só aceita endereços da própria agenda)
+  const back = param(sp.voltar);
+  const returnTo = back && /^\/agenda(\?|$)/.test(back) && !back.includes("\\") ? back : undefined;
 
   return (
     <>
       <PageHeader
         title="Novo lançamento"
-        back={{ href: "/lancamentos", label: "Lançamentos" }}
+        back={returnTo ? { href: returnTo, label: "Agenda" } : { href: "/lancamentos", label: "Lançamentos" }}
       />
       {missing.length > 0 ? (
         <EmptyState
@@ -74,6 +77,7 @@ export default async function NewEngagementPage({
             duration: s.durationMinutes,
             prices: priceMap.get(s.id) ?? {},
           }))}
+          returnTo={returnTo}
           defaults={{
             patientId: defaultPatient?.id,
             professionalId: own ?? param(sp.professionalId),

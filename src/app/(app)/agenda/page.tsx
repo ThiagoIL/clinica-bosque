@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { headers } from "next/headers";
 import clsx from "clsx";
-import { CalendarDays, ChevronLeft, ChevronRight, Lock, Plus, TriangleAlert } from "lucide-react";
+import { CalendarDays, ChevronLeft, ChevronRight, Lock, Plus, TriangleAlert, Users } from "lucide-react";
 import type { Prisma } from "@/generated/prisma/client";
 import { db } from "@/lib/db";
 import {
@@ -10,6 +10,7 @@ import {
 } from "@/lib/dates";
 import { appointmentStatusLabel, appointmentStatusLabels } from "@/lib/labels";
 import { appointmentColors } from "@/lib/status";
+import { patientColor } from "@/lib/patient-color";
 import { FilterBar, FilterField, LinkButton, PageHeader, param } from "@/components/ui/primitives";
 import { AgendaItem, type AgendaItemInfo } from "@/components/agenda-item";
 import { AgendaEvent, NewEventButton, type EventInfo } from "@/components/agenda-event";
@@ -142,23 +143,25 @@ export default async function AgendaPage({
     ? await Promise.all([
         db.appointment.findMany({
           where: { ...inRange, status: { not: "CANCELED" } },
-          select: { id: true, professionalId: true, startsAt: true, endsAt: true, patient: { select: { name: true } } },
+          select: { id: true, professionalId: true, startsAt: true, endsAt: true, isGroup: true, patient: { select: { name: true } } },
         }),
         db.professionalEvent.findMany({ where: inRange, select: { id: true, professionalId: true, startsAt: true, endsAt: true, title: true } }),
       ])
     : [[], []];
-  const busyByProfessional = new Map<string, { id: string; startsAt: Date; endsAt: Date; name: string }[]>();
+  const busyByProfessional = new Map<string, { id: string; startsAt: Date; endsAt: Date; name: string; isGroup: boolean }[]>();
   for (const b of [
     ...busyAppointments.map((a) => ({ ...a, name: a.patient.name })),
-    ...busyEvents.map((e) => ({ ...e, name: `Evento: ${e.title}` })),
+    ...busyEvents.map((e) => ({ ...e, name: `Evento: ${e.title}`, isGroup: false })),
   ].sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime())) {
     const list = busyByProfessional.get(b.professionalId);
     if (list) list.push(b);
     else busyByProfessional.set(b.professionalId, [b]);
   }
-  const overlapsOf = (x: { id: string; professionalId: string; startsAt: Date; endsAt: Date }) =>
+  // atendimentos em grupo no mesmo horário (e com o mesmo profissional) não são conflito entre si
+  const overlapsOf = (x: { id: string; professionalId: string; startsAt: Date; endsAt: Date; isGroup?: boolean }) =>
     (busyByProfessional.get(x.professionalId) ?? [])
       .filter((b) => b.id !== x.id && b.startsAt < x.endsAt && b.endsAt > x.startsAt)
+      .filter((b) => !(x.isGroup && b.isGroup && b.startsAt.getTime() === x.startsAt.getTime() && b.endsAt.getTime() === x.endsAt.getTime()))
       .map((b) => `${formatTime(b.startsAt)}–${formatTime(b.endsAt)} ${b.name}`);
   const conflicts = new Map<string, string[]>();
   for (const a of items) {
@@ -187,6 +190,12 @@ export default async function AgendaPage({
     eventsByDay.set(start.date, [...(eventsByDay.get(start.date) ?? []), info]);
   }
   const canEditAgenda = canMoveAny;
+
+  // voltou de um "Novo lançamento" feito por aqui: mostra o que foi criado
+  const createdNumber = Number(param(sp.criado));
+  const created = Number.isInteger(createdNumber) && createdNumber > 0
+    ? await db.engagement.findUnique({ where: { number: createdNumber }, select: { id: true, patient: { select: { name: true } } } })
+    : null;
   const eventContext: Events = { byDay: eventsByDay, professionals, locked, canEdit: canEditAgenda };
 
   const whatsappTemplates = {
@@ -231,6 +240,7 @@ export default async function AgendaPage({
     aba: !!a.engagement?.aba,
     endsAt: a.endsAt,
     exclusive: a.exclusive,
+    isGroup: a.isGroup,
     conflicts: conflicts.get(a.id) ?? [],
     // arrastar/esticar só vale para atendimentos em aberto e para quem pode alterar a agenda
     canMove: canMoveAny && (a.status === "SCHEDULED" || a.status === "CONFIRMED"),
@@ -281,7 +291,7 @@ export default async function AgendaPage({
                 <NewEventButton professionals={professionals} locked={locked} defaultDate={date} defaultProfessionalId={professionalId || undefined} />
               )}
               {canLaunch && (
-                <LinkButton href={`/lancamentos/novo?date=${date}${professionalId ? `&professionalId=${professionalId}` : ""}${patientId ? `&patientId=${patientId}` : ""}`}>
+                <LinkButton href={`/lancamentos/novo?date=${date}${professionalId ? `&professionalId=${professionalId}` : ""}${patientId ? `&patientId=${patientId}` : ""}&voltar=${encodeURIComponent(build({}))}`}>
                   <Plus className="size-4" /> Novo lançamento
                 </LinkButton>
               )}
@@ -289,6 +299,14 @@ export default async function AgendaPage({
           ) : undefined
         }
       />
+
+      {created && (
+        <div role="status" className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-brand-200 bg-brand-50 px-3 py-2.5 text-sm text-brand-800">
+          <span>Lançamento #{createdNumber} de <strong>{created.patient.name}</strong> criado.</span>
+          <Link href={`/lancamentos/${created.id}`} className="underline">Ver lançamento</Link>
+          <Link href={build({})} className="ml-auto text-xs underline" aria-label="Fechar o aviso">Fechar</Link>
+        </div>
+      )}
 
       <div className="card mb-4 space-y-4 p-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -336,6 +354,7 @@ export default async function AgendaPage({
         </FilterBar>
 
         <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">
+          <span className="font-medium text-ink">Cada paciente tem uma cor; a barra da esquerda mostra a situação:</span>
           {(Object.keys(appointmentColors) as (keyof typeof appointmentColors)[])
             .filter((s) => showCanceled || s !== "CANCELED")
             .map((s) => (
@@ -344,6 +363,9 @@ export default async function AgendaPage({
                 {appointmentStatusLabels[s]}
               </span>
             ))}
+          <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+            <Users className="size-3.5" /> Atendimento em grupo
+          </span>
           <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
             <TriangleAlert className="size-3.5 text-amber-600" /> Conflito de horário
           </span>
@@ -432,14 +454,15 @@ function MonthGrid({
                       info={toInfo(a)}
                       defaultOpen={a.id === openId}
                       className={clsx(
-                        "flex w-full items-center gap-1 truncate rounded px-1 py-0.5 text-left text-[11px] leading-tight hover:bg-brand-50",
+                        "flex w-full items-center gap-1 truncate rounded px-1 py-0.5 text-left text-[11px] leading-tight hover:brightness-95",
                         a.status === "CANCELED" && "line-through opacity-60",
                       )}
+                      style={{ background: patientColor(a.patient.id).soft }}
                       title={`${formatTime(a.startsAt)} ${a.patient.name} — ${a.professional.name}`}
                     >
                       <span className="size-1.5 shrink-0 rounded-full" style={{ background: appointmentColors[a.status] }} />
                       <span className="tabular-nums text-muted">{formatTime(a.startsAt)}</span>
-                      <SlotFlags conflict={!!toInfo(a).conflicts.length} blocked={a.exclusive} className="size-3" />
+                      <SlotFlags conflict={!!toInfo(a).conflicts.length} blocked={a.exclusive} group={a.isGroup} className="size-3" />
                       {a.engagement?.aba && <AbaIcon className="size-3 shrink-0 text-violet-700" />}
                       <span className="truncate">{a.patient.name}</span>
                     </AgendaItem>
@@ -463,9 +486,10 @@ function MonthGrid({
 }
 
 /** Marcas no card: triângulo = há outro atendimento do profissional no horário; cadeado = horário bloqueado. */
-function SlotFlags({ conflict, blocked, className }: { conflict: boolean; blocked: boolean; className: string }) {
+function SlotFlags({ conflict, blocked, group, className }: { conflict: boolean; blocked: boolean; group?: boolean; className: string }) {
   return (
     <>
+      {group && <Users className={clsx(className, "shrink-0")} aria-label="Atendimento em grupo" role="img" />}
       {conflict && <TriangleAlert className={clsx(className, "shrink-0 text-amber-600")} aria-label="Conflito de horário" role="img" />}
       {blocked && <Lock className={clsx(className, "shrink-0")} aria-label="Horário bloqueado" role="img" />}
     </>
@@ -538,7 +562,7 @@ function TimeGrid({
   };
 
   const newHref = (date: string, hour: number) =>
-    `/lancamentos/novo?date=${date}&time=${String(hour).padStart(2, "0")}:00${professionalId ? `&professionalId=${professionalId}` : ""}${patientId ? `&patientId=${patientId}` : ""}`;
+    `/lancamentos/novo?date=${date}&time=${String(hour).padStart(2, "0")}:00${professionalId ? `&professionalId=${professionalId}` : ""}${patientId ? `&patientId=${patientId}` : ""}&voltar=${encodeURIComponent(build({}))}`;
 
   return (
     <div className="overflow-x-auto rounded-xl border border-line bg-surface">
@@ -614,18 +638,21 @@ function TimeGrid({
                       defaultOpen={a.id === openId}
                       drag={{ startHour, endHour, hourHeight: HOUR_HEIGHT }}
                       className={clsx(
-                        "absolute overflow-hidden rounded-md border-l-4 px-1.5 py-1 text-left text-[11px] leading-tight shadow-xs transition hover:z-10 hover:shadow-md",
+                        "absolute overflow-hidden rounded-md border border-l-4 px-1.5 py-1 text-left text-[11px] leading-tight shadow-xs transition hover:z-10 hover:shadow-md",
                         a.status === "CANCELED" && "line-through opacity-60",
                       )}
                       style={{
                         ...box,
-                        borderColor: appointmentColors[a.status],
-                        background: `${appointmentColors[a.status]}26`,
+                        background: patientColor(a.patient.id).soft,
+                        borderTopColor: patientColor(a.patient.id).line,
+                        borderRightColor: patientColor(a.patient.id).line,
+                        borderBottomColor: patientColor(a.patient.id).line,
+                        borderLeftColor: appointmentColors[a.status],
                       }}
                       title={`${a.patient.name} — ${a.professional.name} (${appointmentStatusLabel(a.status, a.canceledBy)})`}
                     >
                       <span className="flex items-center gap-1 font-semibold">
-                        <SlotFlags conflict={!!toInfo(a).conflicts.length} blocked={a.exclusive} className="size-3.5" />
+                        <SlotFlags conflict={!!toInfo(a).conflicts.length} blocked={a.exclusive} group={a.isGroup} className="size-3.5" />
                         {a.engagement?.aba && <AbaIcon className="size-3.5 shrink-0 text-violet-700" />}
                         <span className="truncate">{formatTime(a.startsAt)} {a.patient.name}</span>
                       </span>

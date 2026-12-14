@@ -583,6 +583,8 @@ model Appointment {
   priceCents        Int               @default(0)
   /// Horário bloqueado: o sistema não deixa marcar outro atendimento do mesmo profissional sobre este.
   exclusive         Boolean           @default(false)
+  /// Atendimento em grupo: pacientes juntos no mesmo horário, com o mesmo profissional, não são conflito entre si.
+  isGroup           Boolean           @default(false)
   notes             String?
   canceledReason    String?
   canceledBy        CancelParty?

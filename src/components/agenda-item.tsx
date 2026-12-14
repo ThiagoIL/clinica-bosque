@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, useTransition, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Loader2, Lock, Pencil, Trash2, TriangleAlert, X } from "lucide-react";
+import { Loader2, Lock, Pencil, Trash2, TriangleAlert, Users, X } from "lucide-react";
 import type { AppointmentStatus, CancelParty } from "@/generated/prisma/enums";
 import { appointmentStatusLabel } from "@/lib/labels";
 import { formatDate, localParts, weekdayShort } from "@/lib/dates";
@@ -29,6 +29,8 @@ export type AgendaItemInfo = {
   endsAt: Date;
   /** Horário bloqueado: não aceita outro atendimento do profissional. */
   exclusive: boolean;
+  /** Atendimento em grupo (vários pacientes juntos com o profissional, sem conflito entre eles). */
+  isGroup: boolean;
   /** Outros atendimentos do mesmo profissional que se sobrepõem a este ("09:00–09:50 Fulano"). */
   conflicts: string[];
   engagement: { id: string; number: number; canceled: boolean; sessions: number } | null;
@@ -577,6 +579,11 @@ export function AgendaItem({
                     {info.conflicts.map((line, i) => <li key={i}>{line}</li>)}
                   </ul>
                 </div>
+              )}
+              {info.isGroup && (
+                <p className="mt-2 flex items-center gap-1.5 text-xs font-medium text-ink">
+                  <Users className="size-3.5 shrink-0" /> Atendimento em grupo: pacientes juntos neste horário não contam como conflito.
+                </p>
               )}
               {info.exclusive && (
                 <p className="mt-2 flex items-center gap-1.5 text-xs font-medium text-ink">

@@ -53,6 +53,7 @@ export async function setAppointmentStatus(_: FormState, formData: FormData): Pr
           excludeAppointmentIds: [id],
           confirmed: isConfirmed(formData),
           willBlock: appointment.exclusive,
+          group: appointment.isGroup,
         });
       }
 
@@ -117,6 +118,7 @@ export async function rescheduleAppointment(_: FormState, formData: FormData): P
           excludeAppointmentIds: [id],
           confirmed: isConfirmed(formData),
           willBlock: appointment.exclusive,
+          group: appointment.isGroup,
         });
       }
 
@@ -202,6 +204,7 @@ export async function moveAppointment(_: FormState, formData: FormData): Promise
         excludeAppointmentIds: changes.map((c) => c.id),
         confirmed: isConfirmed(formData),
         willBlock: a.exclusive,
+        group: a.isGroup,
       });
 
       // para a troca não esbarrar nos horários dos próprios atendimentos da série, atualiza na ordem certa

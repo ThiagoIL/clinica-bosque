@@ -31,7 +31,7 @@ export default async function EditEngagementPage({ params }: { params: Promise<{
     include: {
       patient: { select: { name: true } },
       service: { select: { name: true } },
-      appointments: { orderBy: { startsAt: "asc" }, select: { startsAt: true, status: true, exclusive: true } },
+      appointments: { orderBy: { startsAt: "asc" }, select: { startsAt: true, status: true, exclusive: true, isGroup: true } },
       entries: { select: { status: true } },
     },
   });
@@ -53,6 +53,7 @@ export default async function EditEngagementPage({ params }: { params: Promise<{
   // "bloquear horário": marcado quando todas as sessões futuras em aberto já estão bloqueadas
   const upcoming = e.appointments.filter((a) => a.startsAt >= new Date() && (a.status === "SCHEDULED" || a.status === "CONFIRMED"));
   const allBlocked = upcoming.length > 0 && upcoming.every((a) => a.exclusive);
+  const allGroup = upcoming.length > 0 && upcoming.every((a) => a.isGroup);
   const first = e.appointments[0];
   const last = e.appointments[e.appointments.length - 1];
 
@@ -82,6 +83,11 @@ export default async function EditEngagementPage({ params }: { params: Promise<{
               <SelectField
                 name="kind" label="Tipo do atendimento" required allowEmpty={false} defaultValue={e.kind}
                 options={optionsOf(attendanceKindLabels)}
+              />
+              <input type="hidden" name="isGroupInitial" value={allGroup ? "1" : "0"} />
+              <CheckboxField
+                name="isGroup" label="Atendimento em grupo nas próximas sessões" defaultChecked={allGroup}
+                hint="Vários pacientes juntos no mesmo horário com este profissional não contam como conflito"
               />
               <input type="hidden" name="exclusiveInitial" value={allBlocked ? "1" : "0"} />
               <CheckboxField

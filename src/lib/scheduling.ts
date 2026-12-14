@@ -25,6 +25,8 @@ async function professionalBusy(
   professionalId: string,
   slots: Slot[],
   exclude: { appointmentIds?: string[]; eventId?: string },
+  /** Marcando um atendimento em grupo: os colegas do grupo (mesmo horário, também em grupo) não contam. */
+  group = false,
 ): Promise<Busy[]> {
   // dois usuários marcando o mesmo profissional ao mesmo tempo: um espera o outro terminar de gravar
   await db.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${professionalId}))`;
@@ -40,8 +42,10 @@ async function professionalBusy(
   const events = await db.professionalEvent.findMany({
     where: { professionalId, ...(exclude.eventId ? { id: { not: exclude.eventId } } : {}), OR: overlapping(slots) },
   });
+  const peers = (a: { isGroup: boolean; startsAt: Date; endsAt: Date }) =>
+    group && a.isGroup && slots.some((s) => s.startsAt.getTime() === a.startsAt.getTime() && s.endsAt.getTime() === a.endsAt.getTime());
   return [
-    ...appointments.map((a) => ({ startsAt: a.startsAt, endsAt: a.endsAt, blocks: a.exclusive, label: `${when(a)} — ${a.patient.name}` })),
+    ...appointments.filter((a) => !peers(a)).map((a) => ({ startsAt: a.startsAt, endsAt: a.endsAt, blocks: a.exclusive, label: `${when(a)} — ${a.patient.name}` })),
     ...events.map((e) => ({ startsAt: e.startsAt, endsAt: e.endsAt, blocks: e.blocks, label: `${when(e)} — Evento: ${e.title}` })),
   ].sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime());
 }
@@ -81,11 +85,13 @@ export async function checkSchedule(
     excludeAppointmentIds?: string[];
     confirmed: boolean;
     willBlock?: boolean;
+    /** É um atendimento em grupo (vários pacientes ao mesmo tempo com este profissional). */
+    group?: boolean;
   },
 ) {
-  const { patient, professional, slots, excludeAppointmentIds = [], confirmed, willBlock } = args;
+  const { patient, professional, slots, excludeAppointmentIds = [], confirmed, willBlock, group } = args;
   if (slots.length === 0) return;
-  const busy = await professionalBusy(db, professional.id, slots, { appointmentIds: excludeAppointmentIds });
+  const busy = await professionalBusy(db, professional.id, slots, { appointmentIds: excludeAppointmentIds }, group);
 
   const samePatient = await db.appointment.findMany({
     where: {

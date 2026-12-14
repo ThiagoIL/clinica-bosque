@@ -29,9 +29,11 @@ type Props = {
   services: ServiceOption[];
   plans: { id: string; name: string; isDefault: boolean }[];
   defaults: { patientId?: string; professionalId?: string; date: string; time: string };
+  /** Endereço da agenda de onde veio o lançamento: ao salvar (ou cancelar) volta para ela. */
+  returnTo?: string;
 };
 
-export function EngagementForm({ defaultPatient, professionals, services, plans, defaults }: Props) {
+export function EngagementForm({ defaultPatient, professionals, services, plans, defaults, returnTo }: Props) {
   const particularId = plans.find((p) => p.isDefault)?.id;
   const [patientId, setPatientId] = useState(defaults.patientId ?? "");
   const [patientPlanId, setPatientPlanId] = useState<string | null>(defaultPatient?.planId ?? null);
@@ -114,6 +116,7 @@ export function EngagementForm({ defaultPatient, professionals, services, plans,
 
   return (
     <ActionForm action={createEngagement} className="space-y-6">
+      {returnTo && <input type="hidden" name="voltar" value={returnTo} />}
       <div className="card p-5">
         <h2 className="mb-4 text-sm">Atendimento</h2>
         <FormGrid>
@@ -142,6 +145,10 @@ export function EngagementForm({ defaultPatient, professionals, services, plans,
           <div className="flex items-end">
             <CheckboxField name="aba" label="Paciente ABA" hint="Marca o atendimento com o cérebro na agenda" />
           </div>
+          <CheckboxField
+            name="isGroup" label="Atendimento em grupo"
+            hint="Vários pacientes juntos no mesmo horário com este profissional: um não conta como conflito do outro"
+          />
           <CheckboxField
             name="exclusive" label="Bloquear este horário"
             hint="Ninguém poderá marcar outro atendimento deste profissional em cima destas sessões"
@@ -294,7 +301,7 @@ export function EngagementForm({ defaultPatient, professionals, services, plans,
 
       <FormActions>
         <SubmitButton>Lançar e agendar</SubmitButton>
-        <LinkButton href="/lancamentos" variant="outline">Cancelar</LinkButton>
+        <LinkButton href={returnTo ?? "/lancamentos"} variant="outline">Cancelar</LinkButton>
       </FormActions>
     </ActionForm>
   );

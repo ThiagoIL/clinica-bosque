@@ -22,6 +22,9 @@ const createSchema = z.object({
   aba: checkbox(),
   ownership: requiredEnum(["CLINIC", "PROFESSIONAL"], "De quem é o atendimento"),
   exclusive: checkbox(),
+  isGroup: checkbox(),
+  /** Agenda de onde veio o "Novo lançamento": ao salvar, volta para ela (só endereços da agenda). */
+  voltar: z.string().max(600).optional(),
   unitPrice: money("Valor unitário", { allowZero: true }),
   discount: optionalMoney(),
   recurrence: requiredEnum(["NONE", "DAILY", "WEEKLY", "BIWEEKLY", "MONTHLY"], "Repetição"),
@@ -113,13 +116,14 @@ export async function createEngagement(_: FormState, formData: FormData): Promis
       return { date, startsAt, endsAt: addMinutes(startsAt, d.durationMinutes) };
     });
 
-    const engagementId = await db.$transaction(async (tx) => {
+    const created = await db.$transaction(async (tx) => {
       await checkSchedule(tx, {
         patient: { id: patient.id, name: patient.name },
         professional: { id: professional.id, name: professional.name },
         slots,
         confirmed: formData.get("confirmOverlap") === "1",
         willBlock: d.exclusive,
+        group: d.isGroup,
       });
 
       const engagement = await tx.engagement.create({
@@ -159,6 +163,7 @@ export async function createEngagement(_: FormState, formData: FormData): Promis
           endsAt: s.endsAt,
           priceCents: shares[i],
           exclusive: d.exclusive,
+          isGroup: d.isGroup,
         })),
         select: { id: true, sequence: true, startsAt: true },
       });
@@ -211,10 +216,14 @@ export async function createEngagement(_: FormState, formData: FormData): Promis
           });
         }
       }
-      return engagement.id;
+      return { id: engagement.id, number: engagement.number };
     });
 
-    return { redirectTo: `/lancamentos/${engagementId}` };
+    // lançou pela agenda: volta para ela (com os mesmos filtros) para já lançar o próximo, avisando o que foi criado
+    if (d.voltar && /^\/agenda(\?|$)/.test(d.voltar) && !d.voltar.includes("\\")) {
+      return { redirectTo: `${d.voltar}${d.voltar.includes("?") ? "&" : "?"}criado=${created.number}` };
+    }
+    return { redirectTo: `/lancamentos/${created.id}` };
   });
 }
 
@@ -229,6 +238,8 @@ const updateSchema = z.object({
   exclusive: checkbox(),
   /** Como o "bloquear horário" estava ao abrir a tela: só muda os atendimentos se o usuário mexer. */
   exclusiveInitial: z.enum(["1", "0"]).optional().default("0"),
+  isGroup: checkbox(),
+  isGroupInitial: z.enum(["1", "0"]).optional().default("0"),
   unitPrice: optionalMoney(),
   discount: optionalMoney(),
   /** ABA: mensalidade e primeiro vencimento */
@@ -291,6 +302,9 @@ export async function updateEngagement(_: FormState, formData: FormData): Promis
       }
       if (blockChanged && future.length > 0) {
         await tx.appointment.updateMany({ where: { id: { in: futureIds } }, data: { exclusive: d.exclusive } });
+      }
+      if (d.isGroup !== (d.isGroupInitial === "1") && future.length > 0) {
+        await tx.appointment.updateMany({ where: { id: { in: futureIds } }, data: { isGroup: d.isGroup } });
       }
 
       if (service.id !== e.serviceId) {
