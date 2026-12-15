@@ -20,6 +20,7 @@ import {
 import { Card, LinkButton, PageHeader } from "@/components/ui/primitives";
 import { requireUser } from "@/lib/auth";
 import { ownProfessionalId } from "@/lib/scope";
+import { patientFixedMonthly } from "@/lib/monthly";
 import { deleteEngagement, updateEngagement } from "../../actions";
 
 export const metadata = { title: "Editar lançamento" };
@@ -48,6 +49,9 @@ export default async function EditEngagementPage({ params }: { params: Promise<{
     db.service.findMany({ where: { OR: [{ active: true }, { id: e.serviceId }] }, orderBy: { name: "asc" } }),
   ]);
 
+  // paciente com mensalidade fixa de todos os serviços em outro lançamento: este está incluído nela
+  const isFixedMonthly = e.billingMode === "MONTHLY" && e.monthlyScope === "PATIENT";
+  const coveredBy = e.ownership === "CLINIC" && !isFixedMonthly ? await patientFixedMonthly(db, e.patientId, e.id) : null;
   const perSession = e.billingMode === "PER_SESSION";
   const paid = e.entries.filter((x) => x.status === "PAID").length;
   // "bloquear horário": marcado quando todas as sessões futuras em aberto já estão bloqueadas
@@ -98,6 +102,7 @@ export default async function EditEngagementPage({ params }: { params: Promise<{
                 defaultChecked={e.aba}
                 alreadyMonthly={e.billingMode === "MONTHLY"}
                 monthlyScope={e.monthlyScope}
+                coveredBy={coveredBy ? { number: coveredBy.number, amount: centsToInput(coveredBy.unitPriceCents) } : null}
                 monthly={e.billingMode === "MONTHLY" ? centsToInput(e.unitPriceCents) : ""}
                 firstDueDate={e.billingMode === "MONTHLY" && e.firstDueDate ? dateOnlyToString(e.firstDueDate) : ""}
               >

@@ -31,12 +31,15 @@ type Props = {
   defaults: { patientId?: string; professionalId?: string; date: string; time: string };
   /** Endereço da agenda de onde veio o lançamento: ao salvar (ou cancelar) volta para ela. */
   returnTo?: string;
+  /** O paciente já escolhido tem mensalidade fixa de todos os serviços (lançamento nº e valor por mês). */
+  defaultFixedMonthly?: { number: number; cents: number } | null;
 };
 
-export function EngagementForm({ defaultPatient, professionals, services, plans, defaults, returnTo }: Props) {
+export function EngagementForm({ defaultPatient, professionals, services, plans, defaults, returnTo, defaultFixedMonthly = null }: Props) {
   const particularId = plans.find((p) => p.isDefault)?.id;
   const [patientId, setPatientId] = useState(defaults.patientId ?? "");
   const [patientPlanId, setPatientPlanId] = useState<string | null>(defaultPatient?.planId ?? null);
+  const [fixedMonthly, setFixedMonthly] = useState<{ number: number; cents: number } | null>(defaultFixedMonthly);
   const [kind, setKind] = useState("SESSION");
   const [serviceId, setServiceId] = useState("");
   const [unitPrice, setUnitPrice] = useState("");
@@ -53,6 +56,8 @@ export function EngagementForm({ defaultPatient, professionals, services, plans,
   const [billingMode, setBillingMode] = useState("PER_SESSION");
   const [ownership, setOwnership] = useState("CLINIC");
   const own = ownership === "PROFESSIONAL";
+  // paciente com mensalidade fixa de todos os serviços: este lançamento já está incluído nela e não tem valor próprio
+  const covered = !own && !!fixedMonthly;
 
   const plan = plans.find((p) => p.id === patientPlanId) ?? plans.find((p) => p.isDefault);
   const service = services.find((s) => s.id === serviceId);
@@ -81,6 +86,8 @@ export function EngagementForm({ defaultPatient, professionals, services, plans,
 
   function onPatientChange(id: string, option: AsyncOption | null) {
     const planId = option?.meta?.planId ?? null;
+    const fixedNumber = Number(option?.meta?.fixedNumber);
+    setFixedMonthly(fixedNumber ? { number: fixedNumber, cents: Number(option?.meta?.fixedCents) || 0 } : null);
     setPatientId(id);
     setPatientPlanId(planId);
     if (service) suggestPrice(service, id ? { planId } : undefined);
@@ -257,7 +264,23 @@ export function EngagementForm({ defaultPatient, professionals, services, plans,
         </div>
       </div>
 
-      <div className="card p-5">
+      {covered && fixedMonthly && (
+        <div className="card p-5">
+          <h2 className="mb-2 text-sm">Valores e cobrança</h2>
+          <input type="hidden" name="unitPrice" value="0" />
+          <p className="rounded-lg bg-accent-50 px-3 py-2 text-sm text-accent-700">
+            Este paciente tem <strong>mensalidade fixa de todos os serviços</strong> (lançamento #{fixedMonthly.number},{" "}
+            {formatMoney(fixedMonthly.cents)} por mês): este lançamento já está incluído nela e <strong>não gera conta a receber</strong>.
+          </p>
+          <div className="mt-4">
+            <FormGrid cols={2}>
+              <TextareaField name="notes" label="Observações" span={2} rows={2} />
+            </FormGrid>
+          </div>
+        </div>
+      )}
+
+      <div className={covered ? "hidden" : "card p-5"}>
         <h2 className="mb-4 text-sm">Valores e cobrança</h2>
         {own && (
           <p className="mb-4 rounded-lg bg-accent-50 px-3 py-2 text-xs text-accent-700">
@@ -267,7 +290,7 @@ export function EngagementForm({ defaultPatient, professionals, services, plans,
         )}
         <FormGrid cols={4}>
           <TextField
-            name="unitPrice" label="Valor por sessão (R$)" required inputMode="decimal"
+            name="unitPrice" label="Valor por sessão (R$)" required={!covered} inputMode="decimal" disabled={covered}
             value={unitPrice} onChange={setUnitPrice} hint={priceNote || undefined}
           />
           <TextField name="discount" label="Desconto total (R$)" inputMode="decimal" value={discount} onChange={setDiscount} />
@@ -294,7 +317,7 @@ export function EngagementForm({ defaultPatient, professionals, services, plans,
         </FormGrid>
         <div className="mt-4">
           <FormGrid cols={2}>
-            <TextareaField name="notes" label="Observações" span={2} rows={2} />
+            {!covered && <TextareaField name="notes" label="Observações" span={2} rows={2} />}
           </FormGrid>
         </div>
       </div>

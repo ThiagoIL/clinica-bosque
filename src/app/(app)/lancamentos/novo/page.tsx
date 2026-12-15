@@ -3,6 +3,7 @@ import { requireUser } from "@/lib/auth";
 import { ownProfessionalId } from "@/lib/scope";
 import { isDateString, isTimeString, todayString } from "@/lib/dates";
 import { PageHeader, EmptyState, LinkButton, param } from "@/components/ui/primitives";
+import { patientFixedMonthly } from "@/lib/monthly";
 import { EngagementForm } from "./engagement-form";
 
 export const metadata = { title: "Novo lançamento" };
@@ -31,6 +32,9 @@ export default async function NewEngagementPage({
     db.healthPlan.findMany({ orderBy: [{ isDefault: "desc" }, { name: "asc" }], select: { id: true, name: true, isDefault: true } }),
     db.servicePrice.findMany(),
   ]);
+
+  // paciente já escolhido (vindo da agenda ou da ficha) com mensalidade fixa de todos os serviços?
+  const fixedMonthly = defaultPatient ? await patientFixedMonthly(db, defaultPatient.id) : null;
 
   const priceMap = new Map<string, Record<string, number>>();
   for (const p of prices) {
@@ -69,6 +73,7 @@ export default async function NewEngagementPage({
       ) : (
         <EngagementForm
           defaultPatient={defaultPatient ? { id: defaultPatient.id, name: defaultPatient.name, planId: defaultPatient.healthPlanId } : null}
+          defaultFixedMonthly={fixedMonthly ? { number: fixedMonthly.number, cents: fixedMonthly.unitPriceCents } : null}
           professionals={professionals.map((p) => ({ id: p.id, name: p.name, specialty: p.specialty?.name ?? null }))}
           plans={plans}
           services={services.map((s) => ({

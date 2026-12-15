@@ -47,15 +47,24 @@ export async function GET(request: NextRequest) {
   }
   if (!includeInactive) conditions.push(Prisma.sql`"active" = true`);
 
-  const rows = await db.$queryRaw<{ id: string; name: string; healthPlanId: string | null }[]>(Prisma.sql`
-    SELECT "id", "name", "healthPlanId" FROM "Patient"
+  const rows = await db.$queryRaw<{ id: string; name: string; healthPlanId: string | null; fixedNumber: number | null; fixedCents: number | null }[]>(Prisma.sql`
+    SELECT p."id", p."name", p."healthPlanId",
+      (SELECT e."number" FROM "Engagement" e WHERE e."patientId" = p."id" AND e."billingMode" = 'MONTHLY' AND e."monthlyScope" = 'PATIENT'
+         AND e."ownership" = 'CLINIC' AND e."status" = 'ACTIVE' AND e."unitPriceCents" > 0 ORDER BY e."createdAt" LIMIT 1) AS "fixedNumber",
+      (SELECT e."unitPriceCents" FROM "Engagement" e WHERE e."patientId" = p."id" AND e."billingMode" = 'MONTHLY' AND e."monthlyScope" = 'PATIENT'
+         AND e."ownership" = 'CLINIC' AND e."status" = 'ACTIVE' AND e."unitPriceCents" > 0 ORDER BY e."createdAt" LIMIT 1) AS "fixedCents"
+    FROM "Patient" p
     WHERE ${Prisma.join(conditions, " AND ")}
     ORDER BY "name" ASC
     LIMIT ${LIMIT + 1}
   `);
 
   return NextResponse.json(
-    rows.slice(0, LIMIT).map((p) => ({ value: p.id, label: p.name, meta: { planId: p.healthPlanId } })),
+    rows.slice(0, LIMIT).map((p) => ({
+      value: p.id,
+      label: p.name,
+      meta: { planId: p.healthPlanId, fixedNumber: p.fixedNumber == null ? null : String(p.fixedNumber), fixedCents: p.fixedCents == null ? null : String(p.fixedCents) },
+    })),
     { headers: { "Cache-Control": "no-store", "X-More": rows.length > LIMIT ? "1" : "0" } },
   );
 }

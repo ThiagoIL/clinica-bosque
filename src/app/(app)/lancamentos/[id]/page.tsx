@@ -13,6 +13,7 @@ import { cancelEngagement, deleteEngagement } from "../actions";
 import { getAccess } from "@/lib/auth";
 import { levelOf } from "@/lib/access";
 import { ownProfessionalId } from "@/lib/scope";
+import { patientFixedMonthly } from "@/lib/monthly";
 
 export const metadata = { title: "Lançamento" };
 
@@ -37,6 +38,12 @@ export default async function EngagementPage({ params }: { params: Promise<{ id:
   if (own && own !== engagement.professionalId) notFound();
 
   const canFinance = levelOf(access, "FINANCEIRO") !== "NONE";
+  // paciente com mensalidade fixa de todos os serviços em OUTRO lançamento: este está incluído nela
+  const isFixedMonthly = engagement.billingMode === "MONTHLY" && engagement.monthlyScope === "PATIENT";
+  const coveredBy =
+    engagement.ownership === "CLINIC" && !isFixedMonthly && engagement.status !== "CANCELED"
+      ? await patientFixedMonthly(db, engagement.patientId, engagement.id)
+      : null;
   const paid = engagement.entries.filter((e) => e.status === "PAID").reduce((s, e) => s + (e.paidAmountCents ?? 0), 0);
   const open = engagement.entries.filter((e) => e.status === "PENDING").reduce((s, e) => s + e.amountCents, 0);
 
@@ -91,7 +98,11 @@ export default async function EngagementPage({ params }: { params: Promise<{ id:
             <Info label="Desconto">{formatMoney(engagement.discountCents)}</Info>
             <Info label="Total"><strong>{formatMoney(engagement.totalCents)}</strong></Info>
             <Info label="Cobrança">
-              {engagement.ownership === "PROFESSIONAL" ? "Paga direto ao profissional" : billingModeLabels[engagement.billingMode]}
+              {engagement.ownership === "PROFESSIONAL"
+                ? "Paga direto ao profissional"
+                : coveredBy
+                  ? `Incluída na mensalidade fixa do paciente (#${coveredBy.number})`
+                  : billingModeLabels[engagement.billingMode]}
             </Info>
           </dl>
           {engagement.notes && <p className="mt-4 whitespace-pre-wrap text-sm text-muted">{engagement.notes}</p>}
@@ -99,6 +110,13 @@ export default async function EngagementPage({ params }: { params: Promise<{ id:
 
         {canFinance && (
         <Card title="Financeiro">
+          {coveredBy && (
+            <p className="mb-3 rounded-lg bg-accent-50 px-3 py-2 text-xs text-accent-700">
+              Este paciente tem <strong>mensalidade fixa de todos os serviços</strong>{" "}
+              (<Link href={`/lancamentos/${coveredBy.id}`} className="font-semibold underline">lançamento #{coveredBy.number}</Link>,{" "}
+              {formatMoney(coveredBy.unitPriceCents)} por mês): este lançamento já está incluído nela e não gera conta a receber própria.
+            </p>
+          )}
           {engagement.aba && engagement.billingMode !== "MONTHLY" && engagement.status !== "CANCELED" && (
             <p className="mb-3 rounded-lg bg-accent-50 px-3 py-2 text-xs text-accent-700">
               Lançamento ABA sem mensalidade.{" "}

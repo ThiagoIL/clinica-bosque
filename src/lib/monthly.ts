@@ -14,6 +14,22 @@ function joinNames(names: string[]) {
   return list.length <= 1 ? (list[0] ?? "") : `${list.slice(0, -1).join(", ")} e ${list[list.length - 1]}`;
 }
 
+/**
+ * Mensalidade fixa do paciente: lançamento em mensalidade que vale para TODOS os serviços dele (da clínica, em andamento).
+ * Quando existe, todos os outros lançamentos do paciente já estão incluídos nela: não geram cobrança própria.
+ * `excludeEngagementId` é para perguntar "e além deste lançamento?".
+ */
+export async function patientFixedMonthly(client: Pick<typeof db, "engagement">, patientId: string, excludeEngagementId?: string) {
+  return client.engagement.findFirst({
+    where: {
+      patientId, billingMode: "MONTHLY", monthlyScope: "PATIENT", ownership: "CLINIC", status: "ACTIVE", unitPriceCents: { gt: 0 },
+      ...(excludeEngagementId ? { id: { not: excludeEngagementId } } : {}),
+    },
+    orderBy: { createdAt: "asc" },
+    select: { id: true, number: true, unitPriceCents: true },
+  });
+}
+
 export type MonthlySyncResult = { created: number; updated: number; removed: number };
 
 /**
@@ -69,7 +85,10 @@ export async function syncPatientMonthly(tx: Tx, patientId: string): Promise<Mon
     result.removed += legacyOpen.length;
   }
 
-  const keys = [...new Set(engagements.map(keyOf))];
+  // com mensalidade de todos os serviços, as mensalidades "só de um serviço" já estão incluídas nela: não geram conta
+  const allKeys = [...new Set(engagements.map(keyOf))];
+  const keys = allKeys.includes("") ? [""] : allKeys;
+  const coveredMonths = new Set<string>();
   for (const key of keys) {
     const group = engagements.filter((e) => keyOf(e) === key);
 
@@ -83,6 +102,7 @@ export async function syncPatientMonthly(tx: Tx, patientId: string): Promise<Mon
       }
     }
     const months = [...amount.keys()].sort();
+    if (key === "") months.forEach((m) => coveredMonths.add(m));
 
     // vencimento: ancorado no primeiro vencimento informado (o mais antigo) e no 1º mês de sessões desse lançamento
     const anchor = [...group]
@@ -149,6 +169,32 @@ export async function syncPatientMonthly(tx: Tx, patientId: string): Promise<Mon
     if (gone.length) {
       await tx.financialEntry.deleteMany({ where: { id: { in: gone.map((x) => x.id) } } });
       result.removed += gone.length;
+    }
+  }
+
+  // os outros lançamentos do paciente estão incluídos na mensalidade dele: as contas em aberto que eles têm nos meses
+  // cobrados pela mensalidade ficam canceladas (nada é apagado; o que já foi pago não muda)
+  if (coveredMonths.size > 0) {
+    const others = await tx.engagement.findMany({
+      where: {
+        patientId, ownership: "CLINIC", status: { not: "CANCELED" },
+        NOT: { billingMode: "MONTHLY", monthlyScope: "PATIENT" },
+      },
+      select: { id: true },
+    });
+    if (others.length) {
+      const pending = await tx.financialEntry.findMany({
+        where: { patientId, kind: "INCOME", status: "PENDING", monthlyMonth: null, engagementId: { in: others.map((o) => o.id) } },
+        select: { id: true, dueDate: true },
+      });
+      const ids = pending.filter((x) => coveredMonths.has(dateOnlyToString(x.dueDate).slice(0, 7))).map((x) => x.id);
+      if (ids.length) {
+        await tx.financialEntry.updateMany({
+          where: { id: { in: ids } },
+          data: { status: "CANCELED", notes: "Incluída na mensalidade fixa do paciente (todos os serviços)." },
+        });
+        result.removed += ids.length;
+      }
     }
   }
 

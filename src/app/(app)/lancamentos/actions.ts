@@ -9,7 +9,7 @@ import {
 } from "@/lib/dates";
 import { splitCents } from "@/lib/money";
 import { checkSchedule } from "@/lib/scheduling";
-import { syncPatientMonthly } from "@/lib/monthly";
+import { patientFixedMonthly, syncPatientMonthly } from "@/lib/monthly";
 import {
   UserError, checkbox, dateField, integer, money, optional, optionalDate, optionalMoney, parseForm,
   requiredEnum, selectId, timeField, type FormState,
@@ -94,9 +94,12 @@ export async function createEngagement(_: FormState, formData: FormData): Promis
 
     // ── valores ──
     const own = d.ownership === "PROFESSIONAL";
-    const billingMode = own ? ("PER_SESSION" as const) : d.billingMode;
-    const gross = quantity * d.unitPrice;
-    const discount = d.discount ?? 0;
+    // paciente com mensalidade fixa (todos os serviços): este lançamento já está incluído nela e não gera cobrança
+    const covered = !own && !!(await patientFixedMonthly(db, d.patientId));
+    const billingMode = own || covered ? ("PER_SESSION" as const) : d.billingMode;
+    const unitPrice = covered ? 0 : d.unitPrice;
+    const gross = quantity * unitPrice;
+    const discount = covered ? 0 : (d.discount ?? 0);
     if (discount > gross) {
       throw new UserError("O desconto não pode ser maior que o valor total.", { discount: "Maior que o total" });
     }
@@ -137,7 +140,7 @@ export async function createEngagement(_: FormState, formData: FormData): Promis
           aba: d.aba,
           ownership: d.ownership,
           quantity,
-          unitPriceCents: d.unitPrice,
+          unitPriceCents: unitPrice,
           discountCents: discount,
           totalCents: total,
           recurrence: d.recurrence,

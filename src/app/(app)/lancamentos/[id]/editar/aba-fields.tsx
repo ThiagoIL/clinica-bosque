@@ -14,6 +14,7 @@ export function AbaFields({
   firstDueDate,
   alreadyMonthly,
   monthlyScope,
+  coveredBy,
   children,
 }: {
   defaultChecked: boolean;
@@ -22,6 +23,8 @@ export function AbaFields({
   alreadyMonthly: boolean;
   /** como a mensalidade vale hoje: do paciente (todos os serviços) ou só deste serviço */
   monthlyScope: "PATIENT" | "SERVICE";
+  /** O paciente tem mensalidade fixa de todos os serviços em OUTRO lançamento: este já está incluído nela. */
+  coveredBy: { number: number; amount: string } | null;
   /** campos de valor de quem não é ABA */
   children: ReactNode;
 }) {
@@ -32,7 +35,13 @@ export function AbaFields({
       <div className="sm:col-span-2" onChange={(e) => setAba((e.target as HTMLInputElement).checked)}>
         <CheckboxField name="aba" label="Paciente ABA" defaultChecked={defaultChecked} hint="Pacote com mensalidade fixa; cérebro na agenda" />
       </div>
-      {aba && !alreadyMonthly && (
+      {coveredBy ? (
+        <p className="rounded-lg bg-accent-50 px-3 py-2 text-xs text-accent-700 sm:col-span-2">
+          Este paciente tem <strong>mensalidade fixa de todos os serviços</strong> (lançamento #{coveredBy.number}, R$ {coveredBy.amount} por
+          mês): este lançamento já está incluído nela e não gera conta a receber própria.
+        </p>
+      ) : null}
+      {!coveredBy && aba && !alreadyMonthly && (
         <SelectField
           name="chargeBy" label="Cobrança do ABA" allowEmpty={false} span={2}
           options={[
@@ -42,7 +51,7 @@ export function AbaFields({
           value={chargeBy} onChange={setChargeBy}
         />
       )}
-      {aba && chargeBy === "MONTHLY" ? (
+      {coveredBy ? null : aba && chargeBy === "MONTHLY" ? (
         <>
           <SelectField
             name="monthlyScope" label="Esta mensalidade vale para" allowEmpty={false} span={2}
