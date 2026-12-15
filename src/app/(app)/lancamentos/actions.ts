@@ -245,6 +245,8 @@ const updateSchema = z.object({
   discount: optionalMoney(),
   /** ABA: mensalidade e primeiro vencimento */
   monthly: optionalMoney(),
+  /** a mensalidade é única do paciente (todos os serviços) ou só deste serviço */
+  monthlyScope: z.enum(["PATIENT", "SERVICE"]).optional().default("PATIENT"),
   firstDueDate: optionalDate("Primeiro vencimento"),
   notes: optional(1000),
 });
@@ -352,7 +354,7 @@ export async function updateEngagement(_: FormState, formData: FormData): Promis
         const currentDue = e.firstDueDate ? dateOnlyToString(e.firstDueDate) : null;
         const first = d.firstDueDate ?? currentDue ?? localParts(sessions[0].startsAt).date;
 
-        if (!wasMonthly || monthly !== e.unitPriceCents || first !== currentDue) {
+        if (!wasMonthly || monthly !== e.unitPriceCents || first !== currentDue || d.monthlyScope !== e.monthlyScope) {
           const months = [...new Set(sessions.map((a) => localParts(a.startsAt).date.slice(0, 7)))];
           // sai o que estava em aberto neste lançamento (por sessão ou mensalidades antigas); o que já foi pago fica
           await tx.financialEntry.deleteMany({ where: { engagementId: e.id, status: { not: "PAID" } } });
@@ -365,7 +367,7 @@ export async function updateEngagement(_: FormState, formData: FormData): Promis
           }
           priceData = {
             billingMode: "MONTHLY" as const, unitPriceCents: monthly, discountCents: 0, totalCents: total,
-            installments: months.length, firstDueDate: dateOnly(first),
+            installments: months.length, firstDueDate: dateOnly(first), monthlyScope: d.monthlyScope,
           };
         }
       }

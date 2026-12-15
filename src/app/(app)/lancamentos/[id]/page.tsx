@@ -107,8 +107,17 @@ export default async function EngagementPage({ params }: { params: Promise<{ id:
           )}
           {engagement.billingMode === "MONTHLY" && engagement.ownership === "CLINIC" && (
             <p className="mb-3 rounded-lg bg-canvas px-3 py-2 text-xs text-muted">
-              A mensalidade é do paciente: há <strong>uma conta a receber por mês</strong>, que junta todos os lançamentos dele em
-              mensalidade (serviços diferentes não cobram em dobro).{" "}
+              {engagement.monthlyScope === "SERVICE" ? (
+                <>
+                  Mensalidade <strong>só deste serviço</strong>: há <strong>uma conta a receber por mês</strong> de {engagement.service.name},
+                  não importa quantos atendimentos ou lançamentos.
+                </>
+              ) : (
+                <>
+                  Mensalidade <strong>de todos os serviços do paciente</strong>: há <strong>uma conta a receber por mês</strong>, que junta
+                  todos os lançamentos dele nesse tipo de mensalidade (serviços diferentes não cobram em dobro).
+                </>
+              )}{" "}
               <Link href={`/financeiro/receber?party=${engagement.patient.id}&status=all`} className="font-semibold text-brand-700 underline">
                 Ver as contas do paciente
               </Link>

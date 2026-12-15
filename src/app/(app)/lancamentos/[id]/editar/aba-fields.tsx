@@ -13,12 +13,15 @@ export function AbaFields({
   monthly,
   firstDueDate,
   alreadyMonthly,
+  monthlyScope,
   children,
 }: {
   defaultChecked: boolean;
   monthly: string;
   firstDueDate: string;
   alreadyMonthly: boolean;
+  /** como a mensalidade vale hoje: do paciente (todos os serviços) ou só deste serviço */
+  monthlyScope: "PATIENT" | "SERVICE";
   /** campos de valor de quem não é ABA */
   children: ReactNode;
 }) {
@@ -41,6 +44,15 @@ export function AbaFields({
       )}
       {aba && chargeBy === "MONTHLY" ? (
         <>
+          <SelectField
+            name="monthlyScope" label="Esta mensalidade vale para" allowEmpty={false} span={2}
+            defaultValue={monthlyScope}
+            options={[
+              { value: "PATIENT", label: "Todos os serviços do paciente: uma só mensalidade, não importa quantos atendimentos" },
+              { value: "SERVICE", label: "Só este serviço: uma mensalidade por mês deste serviço" },
+            ]}
+            hint="Em cada caso é gerada uma única conta a receber por mês (por paciente ou por serviço), e não uma por atendimento nem por lançamento"
+          />
           <TextField
             name="monthly" label="Mensalidade (R$)" inputMode="decimal" defaultValue={monthly}
             hint={

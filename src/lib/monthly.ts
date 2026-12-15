@@ -17,11 +17,12 @@ function joinNames(names: string[]) {
 export type MonthlySyncResult = { created: number; updated: number; removed: number };
 
 /**
- * Mensalidade do paciente: UMA conta a receber por mês, não importa quantos lançamentos em mensalidade ele tenha
- * (serviços diferentes, profissionais diferentes). Refaz as contas em aberto do paciente a partir dos lançamentos
- * em mensalidade (da clínica, não cancelados) e das sessões que eles têm em cada mês:
- *  - valor do mês: a maior mensalidade entre os lançamentos que têm sessão naquele mês (a mensalidade é do paciente;
- *    cada lançamento repete o mesmo valor, então não soma em dobro);
+ * Mensalidade do paciente: UMA conta a receber por mês por mensalidade, não importa quantos lançamentos ele tenha nela.
+ * Cada lançamento em mensalidade (da clínica, não cancelado) diz o alcance dela:
+ *  - **do paciente**: uma só para todos os serviços (serviços e profissionais diferentes não cobram em dobro);
+ *  - **de um serviço**: uma por serviço (dois lançamentos do mesmo serviço, ex. com profissionais diferentes, são uma só).
+ * Para cada uma, refaz as contas em aberto a partir dos lançamentos e das sessões que eles têm em cada mês:
+ *  - valor do mês: a maior mensalidade entre os lançamentos dela que têm sessão naquele mês;
  *  - vencimento: a partir do primeiro vencimento informado, um mês depois do outro;
  *  - o que já foi pago nunca é mexido nem cobrado de novo: mensalidades pagas (inclusive as antigas, uma por
  *    lançamento) e o que foi pago nas cobranças por sessão de antes da mensalidade (abatido dos primeiros meses);
@@ -46,104 +47,116 @@ export async function syncPatientMonthly(tx: Tx, patientId: string): Promise<Mon
   });
   if (engagements.length === 0 && consolidated.length === 0) return result;
 
-  // ── meses, valor e serviços de cada mês
   const monthsOf = (e: (typeof engagements)[number]) => [...new Set(e.appointments.map((a) => localParts(a.startsAt).date.slice(0, 7)))];
-  const amount = new Map<string, number>();
-  const services = new Map<string, string[]>();
-  for (const e of engagements) {
-    for (const m of monthsOf(e)) {
-      amount.set(m, Math.max(amount.get(m) ?? 0, e.unitPriceCents));
-      services.set(m, [...(services.get(m) ?? []), e.service.name]);
-    }
-  }
-  const months = [...amount.keys()].sort();
+  const paidAmount = (e: { paidAmountCents: number | null; amountCents: number }) => e.paidAmountCents ?? e.amountCents;
+  // chave da mensalidade: "" = do paciente; o código do serviço = só daquele serviço
+  const keyOf = (e: (typeof engagements)[number]) => (e.monthlyScope === "SERVICE" ? e.serviceId : "");
+  const keyOfEntry = (e: { monthlyServiceId: string | null }) => e.monthlyServiceId ?? "";
 
-  // ── vencimento: ancorado no primeiro vencimento informado (o mais antigo) e no 1º mês de sessões desse lançamento
-  const anchorEngagement = [...engagements]
-    .filter((e) => e.firstDueDate && e.appointments.length > 0)
-    .sort((x, y) => x.firstDueDate!.getTime() - y.firstDueDate!.getTime())[0];
-  const anchorDue = anchorEngagement ? dateOnlyToString(anchorEngagement.firstDueDate!) : null;
-  const anchorMonth = anchorEngagement ? monthsOf(anchorEngagement)[0] : null;
-  const dueOf = (month: string) => {
-    if (anchorDue && anchorMonth) return addMonths(anchorDue, monthsBetween(anchorMonth, month));
-    return `${month}-10`;
-  };
-
-  // ── o que já foi pago
   const engagementIds = engagements.map((e) => e.id);
   const legacy = engagementIds.length
     ? await tx.financialEntry.findMany({
         where: { patientId, kind: "INCOME", engagementId: { in: engagementIds }, status: { not: "CANCELED" } },
       })
     : [];
-  const paidAmount = (e: { paidAmountCents: number | null; amountCents: number }) => e.paidAmountCents ?? e.amountCents;
-  const paidInMonth = new Map<string, number>();
-  const addPaid = (month: string | undefined, value: number) => {
-    if (month) paidInMonth.set(month, (paidInMonth.get(month) ?? 0) + value);
-  };
-  for (const e of consolidated.filter((x) => x.status === "PAID")) addPaid(e.monthlyMonth ?? undefined, paidAmount(e));
-  let credit = 0;
-  for (const entry of legacy) {
-    if (entry.status !== "PAID") continue;
-    if (entry.appointmentId) {
-      credit += paidAmount(entry); // cobrança por sessão de antes da mensalidade
-    } else if (entry.installmentNumber && /mensalidade/i.test(entry.description)) {
-      const owner = engagements.find((x) => x.id === entry.engagementId);
-      addPaid(owner ? monthsOf(owner)[entry.installmentNumber - 1] : undefined, paidAmount(entry));
-    }
-  }
+  const category = await tx.financialCategory.findFirst({ where: { name: "Atendimentos", kind: "INCOME" } });
+  const patientName = engagements[0]?.patient.name ?? (await tx.patient.findUnique({ where: { id: patientId }, select: { name: true } }))?.name ?? "";
 
-  // ── as mensalidades em aberto antigas (uma por lançamento) saem; a conta única do mês as substitui
+  // as mensalidades em aberto antigas (uma por lançamento) saem; a conta única do mês as substitui
   const legacyOpen = legacy.filter((x) => x.status === "PENDING" && !x.appointmentId && x.installmentNumber && /mensalidade/i.test(x.description));
   if (legacyOpen.length) {
     await tx.financialEntry.deleteMany({ where: { id: { in: legacyOpen.map((x) => x.id) } } });
     result.removed += legacyOpen.length;
   }
 
-  const category = await tx.financialCategory.findFirst({ where: { name: "Atendimentos", kind: "INCOME" } });
-  const patientName = engagements[0]?.patient.name ?? (await tx.patient.findUnique({ where: { id: patientId }, select: { name: true } }))?.name ?? "";
-  const open = consolidated.filter((x) => x.status === "PENDING");
+  const keys = [...new Set(engagements.map(keyOf))];
+  for (const key of keys) {
+    const group = engagements.filter((e) => keyOf(e) === key);
 
-  for (const month of months) {
-    const total = amount.get(month)!;
-    const need = Math.max(0, total - (paidInMonth.get(month) ?? 0));
-    const used = Math.min(credit, need);
-    credit -= used;
-    const remaining = need - used;
-    const mine = open.filter((x) => x.monthlyMonth === month);
-    const [keep, ...extra] = mine;
-    if (extra.length) {
-      await tx.financialEntry.deleteMany({ where: { id: { in: extra.map((x) => x.id) } } });
-      result.removed += extra.length;
+    // meses, valor e serviços de cada mês
+    const amount = new Map<string, number>();
+    const services = new Map<string, string[]>();
+    for (const e of group) {
+      for (const m of monthsOf(e)) {
+        amount.set(m, Math.max(amount.get(m) ?? 0, e.unitPriceCents));
+        services.set(m, [...(services.get(m) ?? []), e.service.name]);
+      }
     }
-    if (remaining <= 0) {
+    const months = [...amount.keys()].sort();
+
+    // vencimento: ancorado no primeiro vencimento informado (o mais antigo) e no 1º mês de sessões desse lançamento
+    const anchor = [...group]
+      .filter((e) => e.firstDueDate && e.appointments.length > 0)
+      .sort((x, y) => x.firstDueDate!.getTime() - y.firstDueDate!.getTime())[0];
+    const anchorDue = anchor ? dateOnlyToString(anchor.firstDueDate!) : null;
+    const anchorMonth = anchor ? monthsOf(anchor)[0] : null;
+    const dueOf = (month: string) => (anchorDue && anchorMonth ? addMonths(anchorDue, monthsBetween(anchorMonth, month)) : `${month}-10`);
+
+    // o que já foi pago
+    const mine = consolidated.filter((x) => keyOfEntry(x) === key);
+    const paidInMonth = new Map<string, number>();
+    const addPaid = (month: string | undefined, value: number) => {
+      if (month) paidInMonth.set(month, (paidInMonth.get(month) ?? 0) + value);
+    };
+    for (const e of mine.filter((x) => x.status === "PAID")) addPaid(e.monthlyMonth ?? undefined, paidAmount(e));
+    let credit = 0;
+    for (const entry of legacy) {
+      const owner = group.find((x) => x.id === entry.engagementId);
+      if (!owner || entry.status !== "PAID") continue;
+      if (entry.appointmentId) credit += paidAmount(entry); // cobrança por sessão de antes da mensalidade
+      else if (entry.installmentNumber && /mensalidade/i.test(entry.description)) addPaid(monthsOf(owner)[entry.installmentNumber - 1], paidAmount(entry));
+    }
+
+    const open = mine.filter((x) => x.status === "PENDING");
+    for (const month of months) {
+      const need = Math.max(0, amount.get(month)! - (paidInMonth.get(month) ?? 0));
+      const used = Math.min(credit, need);
+      credit -= used;
+      const remaining = need - used;
+      const [keep, ...extra] = open.filter((x) => x.monthlyMonth === month);
+      if (extra.length) {
+        await tx.financialEntry.deleteMany({ where: { id: { in: extra.map((x) => x.id) } } });
+        result.removed += extra.length;
+      }
+      if (remaining <= 0) {
+        if (keep) {
+          await tx.financialEntry.delete({ where: { id: keep.id } });
+          result.removed += 1;
+        }
+        continue;
+      }
+      const names = joinNames(services.get(month) ?? []);
+      const description = `Mensalidade ${monthLabel(month)} — ${patientName}${names ? ` (${names})` : ""}`;
+      const dueDate = dateOnly(dueOf(month));
       if (keep) {
-        await tx.financialEntry.delete({ where: { id: keep.id } });
-        result.removed += 1;
+        if (keep.amountCents !== remaining || keep.description !== description || keep.dueDate.getTime() !== dueDate.getTime()) {
+          await tx.financialEntry.update({ where: { id: keep.id }, data: { amountCents: remaining, description, dueDate } });
+          result.updated += 1;
+        }
+      } else {
+        await tx.financialEntry.create({
+          data: {
+            kind: "INCOME", patientId, categoryId: category?.id ?? null, description, amountCents: remaining, dueDate,
+            monthlyMonth: month, monthlyServiceId: key || null,
+          },
+        });
+        result.created += 1;
       }
-      continue;
     }
-    const names = joinNames(services.get(month) ?? []);
-    const description = `Mensalidade ${monthLabel(month)} — ${patientName}${names ? ` (${names})` : ""}`;
-    const dueDate = dateOnly(dueOf(month));
-    if (keep) {
-      if (keep.amountCents !== remaining || keep.description !== description || keep.dueDate.getTime() !== dueDate.getTime()) {
-        await tx.financialEntry.update({ where: { id: keep.id }, data: { amountCents: remaining, description, dueDate } });
-        result.updated += 1;
-      }
-    } else {
-      await tx.financialEntry.create({
-        data: { kind: "INCOME", patientId, categoryId: category?.id ?? null, description, amountCents: remaining, dueDate, monthlyMonth: month },
-      });
-      result.created += 1;
+
+    // meses que não têm mais mensalidade (sem sessão, lançamento cancelado ou apagado): sai a conta em aberto
+    const gone = open.filter((x) => !months.includes(x.monthlyMonth!));
+    if (gone.length) {
+      await tx.financialEntry.deleteMany({ where: { id: { in: gone.map((x) => x.id) } } });
+      result.removed += gone.length;
     }
   }
 
-  // meses que não têm mais mensalidade (sem sessão, lançamento cancelado ou apagado): sai a conta em aberto
-  const gone = open.filter((x) => !months.includes(x.monthlyMonth!));
-  if (gone.length) {
-    await tx.financialEntry.deleteMany({ where: { id: { in: gone.map((x) => x.id) } } });
-    result.removed += gone.length;
+  // mensalidades que não existem mais (todos os lançamentos delas cancelados ou apagados): saem as contas em aberto
+  const goneKeys = consolidated.filter((x) => x.status === "PENDING" && !keys.includes(keyOfEntry(x)));
+  if (goneKeys.length) {
+    await tx.financialEntry.deleteMany({ where: { id: { in: goneKeys.map((x) => x.id) } } });
+    result.removed += goneKeys.length;
   }
   return result;
 }

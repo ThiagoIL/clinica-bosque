@@ -97,6 +97,7 @@ export default async function EditEngagementPage({ params }: { params: Promise<{
               <AbaFields
                 defaultChecked={e.aba}
                 alreadyMonthly={e.billingMode === "MONTHLY"}
+                monthlyScope={e.monthlyScope}
                 monthly={e.billingMode === "MONTHLY" ? centsToInput(e.unitPriceCents) : ""}
                 firstDueDate={e.billingMode === "MONTHLY" && e.firstDueDate ? dateOnlyToString(e.firstDueDate) : ""}
               >

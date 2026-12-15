@@ -55,6 +55,12 @@ enum BillingMode {
 
 /// De quem é o atendimento: da clínica (o paciente paga a clínica) ou do próprio profissional
 /// (o paciente paga o profissional, que deve uma taxa à clínica, descontada na folha).
+/// Alcance da mensalidade: uma só do paciente (vale para todos os serviços) ou só de um serviço.
+enum MonthlyScope {
+  PATIENT
+  SERVICE
+}
+
 enum Ownership {
   CLINIC
   PROFESSIONAL
@@ -534,6 +540,8 @@ model Engagement {
   /// Paciente ABA: os atendimentos do lançamento aparecem com um cérebro na agenda e entram no filtro ABA.
   aba             Boolean          @default(false)
   ownership       Ownership        @default(CLINIC)
+  /// Só vale para billingMode MONTHLY: mensalidade única do paciente ou só deste serviço.
+  monthlyScope    MonthlyScope     @default(PATIENT)
   notes           String?
   createdAt       DateTime         @default(now())
   updatedAt       DateTime         @updatedAt
@@ -740,6 +748,8 @@ model FinancialEntry {
   payrollCycle      PayrollCycle @default(DAY_10)
   /// Mensalidade do paciente ("2026-12"): uma conta por mês para todos os lançamentos em mensalidade dele (sem lançamento).
   monthlyMonth      String?
+  /// Mensalidade de um serviço específico (vazio: mensalidade única do paciente).
+  monthlyServiceId  String?
   notes             String?
   createdAt         DateTime       @default(now())
   updatedAt         DateTime       @updatedAt
