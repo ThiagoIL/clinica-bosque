@@ -9,6 +9,7 @@ import {
 } from "@/lib/dates";
 import { splitCents } from "@/lib/money";
 import { checkSchedule } from "@/lib/scheduling";
+import { syncPatientMonthly } from "@/lib/monthly";
 import {
   UserError, checkbox, dateField, integer, money, optional, optionalDate, optionalMoney, parseForm,
   requiredEnum, selectId, timeField, type FormState,
@@ -339,7 +340,8 @@ export async function updateEngagement(_: FormState, formData: FormData): Promis
         priceData = { unitPriceCents: unit, discountCents: discount, totalCents: total };
       }
 
-      // ABA com mensalidade informada: cria (ou refaz) as mensalidades em aberto
+      // ABA com mensalidade informada: passa a mensalidade; a conta do mês é uma só por paciente (ver syncPatientMonthly)
+      let monthlyChanged = false;
       if (d.aba && d.monthly) {
         const monthly = d.monthly;
         const wasMonthly = e.billingMode === "MONTHLY";
@@ -352,31 +354,9 @@ export async function updateEngagement(_: FormState, formData: FormData): Promis
 
         if (!wasMonthly || monthly !== e.unitPriceCents || first !== currentDue) {
           const months = [...new Set(sessions.map((a) => localParts(a.startsAt).date.slice(0, 7)))];
-          const paid = e.entries.filter((x) => x.status === "PAID");
-          // o que já foi pago não é cobrado de novo: mensalidades pagas, ou o valor pago nas cobranças antigas
-          const paidMonths = new Set(wasMonthly ? paid.map((x) => x.installmentNumber) : []);
-          let credit = wasMonthly ? 0 : paid.reduce((s, x) => s + x.amountCents, 0);
+          // sai o que estava em aberto neste lançamento (por sessão ou mensalidades antigas); o que já foi pago fica
           await tx.financialEntry.deleteMany({ where: { engagementId: e.id, status: { not: "PAID" } } });
-
-          if (e.ownership === "CLINIC") {
-            const category = await tx.financialCategory.findFirst({ where: { name: "Atendimentos", kind: "INCOME" } });
-            for (const [i, month] of months.entries()) {
-              if (paidMonths.has(i + 1)) continue;
-              const used = Math.min(credit, monthly);
-              credit -= used;
-              if (monthly - used <= 0) continue;
-              await tx.financialEntry.create({
-                data: {
-                  kind: "INCOME", patientId: e.patientId, engagementId: e.id, categoryId: category?.id ?? null,
-                  description: `${service.name} — mensalidade ${month.slice(5)}/${month.slice(0, 4)} — ${e.patient.name}`,
-                  amountCents: monthly - used,
-                  dueDate: dateOnly(addMonths(first, i)),
-                  installmentNumber: i + 1,
-                  installmentTotal: months.length,
-                },
-              });
-            }
-          }
+          monthlyChanged = true;
 
           const total = monthly * months.length;
           const shares = splitCents(total, sessions.length);
@@ -394,6 +374,8 @@ export async function updateEngagement(_: FormState, formData: FormData): Promis
         where: { id: e.id },
         data: { professionalId: professional.id, serviceId: service.id, kind: d.kind, aba: d.aba, notes: d.notes, ...priceData },
       });
+      // uma única conta de mensalidade por mês para o paciente (junta os lançamentos em mensalidade dele)
+      if (monthlyChanged || e.billingMode === "MONTHLY") await syncPatientMonthly(tx, e.patientId);
     });
     return { redirectTo: `/lancamentos/${d.id}` };
   });
@@ -407,7 +389,7 @@ export async function cancelEngagement(_: FormState, formData: FormData): Promis
   if (parsed.state) return parsed.state;
   return runAction("LANCAMENTOS", formData, async (user) => {
     const id = parsed.data.id;
-    const target = await db.engagement.findUnique({ where: { id }, select: { professionalId: true } });
+    const target = await db.engagement.findUnique({ where: { id }, select: { professionalId: true, patientId: true } });
     if (!target) throw new UserError("Lançamento não encontrado.");
     await assertOwnProfessional(user.id, target.professionalId);
     await db.$transaction(async (tx) => {
@@ -420,6 +402,7 @@ export async function cancelEngagement(_: FormState, formData: FormData): Promis
         where: { engagementId: id, status: "PENDING" },
         data: { status: "CANCELED" },
       });
+      await syncPatientMonthly(tx, target.patientId); // a mensalidade do mês deixa de contar este lançamento
     });
     return { success: "Lançamento cancelado." };
   });
@@ -438,7 +421,7 @@ export async function deleteEngagement(_: FormState, formData: FormData): Promis
 
   return runAction("LANCAMENTOS", formData, async (user) => {
     await db.$transaction(async (tx) => {
-      const e = await tx.engagement.findUnique({ where: { id }, select: { id: true, professionalId: true, entries: { select: { status: true } } } });
+      const e = await tx.engagement.findUnique({ where: { id }, select: { id: true, professionalId: true, patientId: true, entries: { select: { status: true } } } });
       if (!e) throw new UserError("Lançamento não encontrado.");
       await assertOwnProfessional(user.id, e.professionalId);
       const paid = e.entries.filter((x) => x.status === "PAID").length;
@@ -457,6 +440,7 @@ export async function deleteEngagement(_: FormState, formData: FormData): Promis
       await tx.financialEntry.deleteMany({ where: { engagementId: id } });
       await tx.appointment.deleteMany({ where: { engagementId: id } });
       await tx.engagement.delete({ where: { id } });
+      await syncPatientMonthly(tx, e.patientId);
     });
     return redirect ? { redirectTo: "/lancamentos" } : { success: "Lançamento excluído." };
   });

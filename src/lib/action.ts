@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { requireUser } from "@/lib/auth";
 import { hasAccess, loadSnapshot } from "@/lib/access";
 import type { Access } from "@/lib/modules";
-import { NeedsConfirmation, UserError, formValues, type FormState } from "@/lib/form";
+import { NeedsConfirmation, UserError, formValues, safeValues, type FormState } from "@/lib/form";
 
 type Outcome = FormState | { redirectTo: string } | void;
 
@@ -42,7 +42,7 @@ export async function runAction(
   fn: (user: Awaited<ReturnType<typeof requireUser>>) => Promise<Outcome>,
 ): Promise<FormState> {
   const user = await requireUser();
-  const values = formValues(formData);
+  const values = safeValues(formValues(formData));
   let outcome: Outcome;
   try {
     if (access) {

@@ -10,17 +10,22 @@ import { addDays, dateOnly, endOfMonth, todayString, zoned } from "@/lib/dates";
  * Atendimentos DA CLÍNICA geram o bruto do profissional:
  *  - por hora: duração × valor da hora;  - por atendimento: quantidade × valor;  - mensal: valor fixo.
  *  O valor vem do serviço do atendimento (ProfessionalRate) ou, sem ele, do valor padrão do profissional.
- * Descontos do bruto: nota (% do bruto, de quem emite) e INSS (valor fixo, de quem tem marcado).
+ * Descontos do bruto: nota (% do bruto, de quem emite) e INSS (valor fixo, de quem tem marcado; a folha do dia 5 tem
+ * o seu próprio INSS, do salário mínimo).
  * Atendimentos DO PROFISSIONAL: ele deve à clínica um valor fixo por atendimento ou um percentual do valor do
  * paciente, também descontado. Se os descontos passarem do bruto, o saldo vira conta a receber.
  */
 
 export type FinanceSettingsValues = {
-  inssCents: number; invoiceRateBp: number; periodStartDay: number; payrollDueDay: number; cltDueDay: number;
+  /** INSS da folha do dia 10 */
+  inssCents: number;
+  /** INSS da folha do dia 5 (CLT, base no salário mínimo) */
+  cltInssCents: number;
+  invoiceRateBp: number; periodStartDay: number; payrollDueDay: number; cltDueDay: number;
 };
 
 export const DEFAULT_FINANCE_SETTINGS: FinanceSettingsValues = {
-  inssCents: 17831, invoiceRateBp: 500, periodStartDay: 4, payrollDueDay: 10, cltDueDay: 5,
+  inssCents: 17831, cltInssCents: 12158, invoiceRateBp: 500, periodStartDay: 4, payrollDueDay: 10, cltDueDay: 5,
 };
 
 /** As duas folhas: a do dia 10 (atendimentos) e a do dia 5 (CLT, valor fixo mensal). */
@@ -208,7 +213,8 @@ export async function computePayroll(month: string, onlyProfessionalId?: string,
     }
     if (!p.payType && apps.length > 0) unpriced = apps.length;
 
-    const inss = p.withholdsInss && gross > 0 ? settings.inssCents : 0;
+    // a folha do dia 5 (CLT) tem o seu próprio INSS, sobre o salário mínimo
+    const inss = p.withholdsInss && gross > 0 ? (cycle === "DAY_5" ? settings.cltInssCents : settings.inssCents) : 0;
     const invoice = p.issuesInvoice && gross > 0 ? Math.round((gross * settings.invoiceRateBp) / 10_000) : 0;
 
     const hasOwnFee = p.ownFeeType === "FIXED" ? !!p.ownFeeCents : p.ownFeeType === "PERCENT" ? !!p.ownFeeBp : false;

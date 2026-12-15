@@ -191,13 +191,15 @@ export default async function PayrollPage({
       <details className="card mt-6 p-5">
         <summary className="cursor-pointer text-sm font-medium">Parâmetros da folha</summary>
         <p className="mb-4 mt-2 text-xs text-muted">
-          INSS fixo de {formatMoney(settings.inssCents)} e nota de {percent(settings.invoiceRateBp)} do bruto, ambos
-          descontados do valor do profissional (quem desconta é marcado no cadastro dele). A folha de um mês junta os
+          INSS fixo de {formatMoney(settings.inssCents)} na folha do dia 10 e de {formatMoney(settings.cltInssCents)} na folha do
+          dia 5 (CLT, salário mínimo), e nota de {percent(settings.invoiceRateBp)} do bruto, descontados do valor do
+          profissional (quem desconta é marcado no cadastro dele). A folha de um mês junta os
           atendimentos do dia {settings.periodStartDay} do mês anterior até a véspera desse dia no mês do pagamento.
         </p>
         <ActionForm action={saveFinanceSettings}>
           <FormGrid cols={4}>
-            <TextField name="inss" label="INSS fixo (R$)" inputMode="decimal" required defaultValue={centsToInput(settings.inssCents)} />
+            <TextField name="inss" label="INSS da folha do dia 10 (R$)" inputMode="decimal" required defaultValue={centsToInput(settings.inssCents)} />
+            <TextField name="cltInss" label="INSS da folha do dia 5 (R$)" inputMode="decimal" required defaultValue={centsToInput(settings.cltInssCents)} />
             <TextField name="invoiceRate" label="Nota (%)" type="number" min={0} max={100} required defaultValue={settings.invoiceRateBp / 100} />
             <TextField name="periodStartDay" label="Período começa no dia" type="number" min={1} max={28} required defaultValue={settings.periodStartDay} />
             <TextField name="payrollDueDay" label="Pagamento da folha do dia 10" type="number" min={1} max={31} required defaultValue={settings.payrollDueDay} />

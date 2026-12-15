@@ -6,4 +6,11 @@ export async function register() {
   } catch (error) {
     console.error("[bootstrap] falhou:", error);
   }
+  try {
+    // mensalidade do paciente: uma conta por mês (junta as que antes eram uma por lançamento)
+    const { consolidateAllMonthly } = await import("@/lib/monthly");
+    await consolidateAllMonthly();
+  } catch (error) {
+    console.error("[mensalidades] falhou:", error);
+  }
 }

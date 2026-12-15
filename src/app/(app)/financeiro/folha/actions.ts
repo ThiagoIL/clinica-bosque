@@ -106,6 +106,7 @@ export async function generatePayroll(_: FormState, formData: FormData): Promise
 
 const settingsSchema = z.object({
   inss: money("INSS"),
+  cltInss: money("INSS da folha do dia 5"),
   invoiceRate: integer("% da nota", 0, 100),
   periodStartDay: integer("Dia inicial do período", 1, 28),
   payrollDueDay: integer("Dia do pagamento", 1, 31),
@@ -117,7 +118,7 @@ export async function saveFinanceSettings(_: FormState, formData: FormData): Pro
   if (parsed.state) return parsed.state;
   const d = parsed.data;
   return runAction("FINANCEIRO", formData, async () => {
-    const data = { inssCents: d.inss, invoiceRateBp: d.invoiceRate * 100, periodStartDay: d.periodStartDay, payrollDueDay: d.payrollDueDay, cltDueDay: d.cltDueDay };
+    const data = { inssCents: d.inss, cltInssCents: d.cltInss, invoiceRateBp: d.invoiceRate * 100, periodStartDay: d.periodStartDay, payrollDueDay: d.payrollDueDay, cltDueDay: d.cltDueDay };
     await db.financeSettings.upsert({ where: { id: "singleton" }, update: data, create: { id: "singleton", ...data } });
     return { success: "Parâmetros da folha salvos. Gere a folha de novo para atualizar as contas em aberto." };
   });

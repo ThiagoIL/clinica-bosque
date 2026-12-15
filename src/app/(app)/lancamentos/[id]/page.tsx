@@ -105,6 +105,15 @@ export default async function EngagementPage({ params }: { params: Promise<{ id:
               <Link href={`/lancamentos/${engagement.id}/editar`} className="font-semibold underline">Informar a mensalidade</Link>
             </p>
           )}
+          {engagement.billingMode === "MONTHLY" && engagement.ownership === "CLINIC" && (
+            <p className="mb-3 rounded-lg bg-canvas px-3 py-2 text-xs text-muted">
+              A mensalidade é do paciente: há <strong>uma conta a receber por mês</strong>, que junta todos os lançamentos dele em
+              mensalidade (serviços diferentes não cobram em dobro).{" "}
+              <Link href={`/financeiro/receber?party=${engagement.patient.id}&status=all`} className="font-semibold text-brand-700 underline">
+                Ver as contas do paciente
+              </Link>
+            </p>
+          )}
           <div className="mb-3 grid grid-cols-2 gap-3 text-sm">
             <Info label="Recebido"><span className="font-semibold text-brand-700">{formatMoney(paid)}</span></Info>
             <Info label="Em aberto"><span className="font-semibold text-amber-600">{formatMoney(open)}</span></Info>

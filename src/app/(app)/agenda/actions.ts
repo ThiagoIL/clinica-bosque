@@ -5,6 +5,7 @@ import { db } from "@/lib/db";
 import { runAction } from "@/lib/action";
 import { addDays, addMinutes, dateOnly, localParts, weekday, zoned } from "@/lib/dates";
 import { checkSchedule } from "@/lib/scheduling";
+import { syncPatientMonthly } from "@/lib/monthly";
 import { assertOwnProfessional } from "@/lib/scope";
 import {
   UserError, dateField, integer, optional, parseForm, requiredEnum, selectId, timeField, type FormState,
@@ -80,6 +81,7 @@ export async function setAppointmentStatus(_: FormState, formData: FormData): Pr
           data: { status: "PENDING" },
         });
       }
+      await syncPatientMonthly(tx, appointment.patientId); // cancelar ou reativar muda os meses da mensalidade
     });
     return { success: "Atendimento atualizado." };
   });
@@ -127,6 +129,7 @@ export async function rescheduleAppointment(_: FormState, formData: FormData): P
         where: { appointmentId: id, status: "PENDING" },
         data: { dueDate: dateOnly(localParts(startsAt).date) },
       });
+      await syncPatientMonthly(tx, appointment.patientId);
     });
     return { success: "Atendimento reagendado." };
   });
@@ -226,6 +229,7 @@ export async function moveAppointment(_: FormState, formData: FormData): Promise
           : wd;
         await tx.engagement.update({ where: { id: a.engagement.id }, data: { durationMinutes: duration, weekdays: newWd } });
       }
+      await syncPatientMonthly(tx, a.patientId);
     });
     return { success: count > 1 ? `${count} atendimentos atualizados.` : "Atendimento atualizado." };
   });
@@ -276,6 +280,7 @@ export async function deleteAppointment(_: FormState, formData: FormData): Promi
         await tx.financialEntry.deleteMany({ where: { engagementId: e.id } });
         await tx.appointment.delete({ where: { id } });
         await tx.engagement.delete({ where: { id: e.id } });
+        await syncPatientMonthly(tx, a.patientId);
         return "Atendimento e lançamento excluídos.";
       }
 
@@ -297,6 +302,7 @@ export async function deleteAppointment(_: FormState, formData: FormData): Promi
         }
         await tx.engagement.update({ where: { id: e.id }, data: { quantity, ...money } });
       }
+      await syncPatientMonthly(tx, a.patientId);
       return "Atendimento excluído.";
     });
     return { success: message };

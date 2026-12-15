@@ -25,6 +25,11 @@ export function formValues(formData: FormData): Record<string, string> {
   return values;
 }
 
+/** Valores que podem voltar para a tela numa resposta de erro: senhas nunca voltam. */
+export function safeValues(values: Record<string, string>): Record<string, string> {
+  return Object.fromEntries(Object.entries(values).filter(([key]) => !/senha|password/i.test(key)));
+}
+
 /** Erro de regra de negócio, exibido ao usuário como está. */
 export class UserError extends Error {
   constructor(message: string, public fieldErrors?: Record<string, string>) {
@@ -195,5 +200,5 @@ export function parseForm<S extends z.ZodType>(
     const key = issue.path.join(".") || "_";
     fieldErrors[key] ??= issue.message;
   }
-  return { state: { error: "Verifique os campos destacados.", fieldErrors, values: raw } };
+  return { state: { error: "Verifique os campos destacados.", fieldErrors, values: safeValues(raw) } };
 }

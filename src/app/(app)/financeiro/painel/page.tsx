@@ -2,7 +2,8 @@ import Link from "next/link";
 import clsx from "clsx";
 import type { DreGroup } from "@/generated/prisma/client";
 import { db } from "@/lib/db";
-import { requireAdmin } from "@/lib/auth";
+import { requireFinanceAccess } from "@/lib/finance-lock";
+import { FinanceLockButton } from "@/components/finance-lock-button";
 import {
   addDays, addMonths, dateOnly, dateOnlyToString, endOfMonth, formatDate, isDateString, startOfMonth, todayString,
 } from "@/lib/dates";
@@ -35,7 +36,7 @@ export default async function FinanceDashboardPage({
 }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  await requireAdmin(); // painel e fluxo de caixa: somente administradores
+  await requireFinanceAccess("/financeiro/painel"); // fluxo de caixa e painel: administrador + senha do financeiro
   const sp = await searchParams;
   const today = todayString();
   const from = isDateString(param(sp.from)) ? param(sp.from)! : startOfMonth(addMonths(today, -5));
@@ -143,6 +144,7 @@ export default async function FinanceDashboardPage({
     <>
       <PageHeader
         title="Painel financeiro"
+        actions={<FinanceLockButton />}
       />
 
       <FilterBar action="/financeiro/painel">
