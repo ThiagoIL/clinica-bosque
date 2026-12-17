@@ -6,7 +6,7 @@ import { CheckboxField, FormGrid, SelectField, TextField } from "@/components/ui
 /**
  * Forma de pagamento do profissional: escolhe a folha (dia 10 por atendimentos ou dia 5 CLT).
  * Na folha do dia 5 só há o valor fixo mensal e o INSS do salário mínimo; na do dia 10 vêm a forma de pagamento, os
- * valores por serviço, o INSS e a nota.
+ * valores por serviço, o INSS, a nota e a taxa dos atendimentos próprios. Tudo o que é do dia 10 some ao escolher o dia 5.
  */
 export function PayFields({
   payrollCycle,
@@ -14,6 +14,8 @@ export function PayFields({
   payRate,
   payTypeOptions,
   discounts,
+  ownFee,
+  ownFeeKeep,
   children,
 }: {
   payrollCycle: string;
@@ -22,6 +24,10 @@ export function PayFields({
   payTypeOptions: { value: string; label: string }[];
   /** descontos: o INSS de cada folha (já formatado) e a nota, que só existe na folha do dia 10 */
   discounts: { withholdsInss: boolean; issuesInvoice: boolean; inssDay10: string; inssDay5: string; invoiceRate: string };
+  /** taxa dos atendimentos próprios: só na folha do dia 10 */
+  ownFee: ReactNode;
+  /** o que já está salvo da taxa dos próprios: segue valendo (não é apagado) enquanto a folha é a do dia 5 */
+  ownFeeKeep: { type: string; value: string };
   /** valores por serviço: só na folha do dia 10 */
   children: ReactNode;
 }) {
@@ -29,6 +35,7 @@ export function PayFields({
   const clt = cycle === "DAY_5";
   return (
     <>
+      <h3 className="mb-1 text-sm font-medium">{clt ? "Salário fixo (CLT): o que o profissional recebe" : "Atendimentos da clínica: o que o profissional recebe"}</h3>
       <FormGrid>
         <SelectField
           name="payrollCycle" label="Folha" allowEmpty={false}
@@ -83,6 +90,14 @@ export function PayFields({
           )}
         </FormGrid>
       </div>
+      {clt ? (
+        <>
+          <input type="hidden" name="ownFeeType" value={ownFeeKeep.type} />
+          <input type="hidden" name="ownFee" value={ownFeeKeep.value} />
+        </>
+      ) : (
+        ownFee
+      )}
     </>
   );
 }

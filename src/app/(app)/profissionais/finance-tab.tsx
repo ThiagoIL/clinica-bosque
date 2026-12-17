@@ -67,7 +67,6 @@ export async function ProfessionalFinanceTab({ professionalId, canEdit }: { prof
 
       <ActionForm action={saveProfessionalPay}>
         <input type="hidden" name="id" value={professionalId} />
-        <h3 className="mb-1 text-sm font-medium">Atendimentos da clínica: o que o profissional recebe</h3>
         <PayFields
           payrollCycle={p.payrollCycle}
           payType={p.payType ?? ""}
@@ -80,6 +79,41 @@ export async function ProfessionalFinanceTab({ professionalId, canEdit }: { prof
             inssDay5: formatMoney(settings.cltInssCents),
             invoiceRate: percent(settings.invoiceRateBp),
           }}
+          ownFeeKeep={{
+            type: p.ownFeeType ?? "",
+            value:
+              p.ownFeeType === "FIXED" && p.ownFeeCents
+                ? centsToInput(p.ownFeeCents)
+                : p.ownFeeType === "PERCENT" && p.ownFeeBp
+                  ? String(p.ownFeeBp / 100).replace(".", ",")
+                  : "",
+          }}
+          ownFee={
+            <div className="mt-6 border-t border-line pt-4">
+              <h3 className="mb-1 text-sm font-medium">Atendimentos próprios: o que o profissional paga à clínica</h3>
+              <p className="mb-3 text-xs text-muted">
+                Para os lançamentos marcados como do profissional. O paciente paga direto a ele, e este valor é descontado na folha.
+              </p>
+              <FormGrid>
+                <SelectField
+                  name="ownFeeType" label="Como é cobrado" placeholder="Não cobra"
+                  options={Object.entries(ownFeeTypeLabels).map(([value, label]) => ({ value, label }))}
+                  defaultValue={p.ownFeeType ?? ""}
+                />
+                <TextField
+                  name="ownFee" label="Valor (R$) ou percentual (%)" inputMode="decimal"
+                  defaultValue={
+                    p.ownFeeType === "FIXED" && p.ownFeeCents
+                      ? centsToInput(p.ownFeeCents)
+                      : p.ownFeeType === "PERCENT" && p.ownFeeBp
+                        ? String(p.ownFeeBp / 100).replace(".", ",")
+                        : ""
+                  }
+                  hint="Ex.: 40,00 por atendimento, ou 30 para 30%"
+                />
+              </FormGrid>
+            </div>
+          }
         >
           {shownServices.length > 0 && (
             <ServiceRates
@@ -91,31 +125,6 @@ export async function ProfessionalFinanceTab({ professionalId, canEdit }: { prof
             />
           )}
         </PayFields>
-        <div className="mt-6 border-t border-line pt-4">
-          <h3 className="mb-1 text-sm font-medium">Atendimentos próprios: o que o profissional paga à clínica</h3>
-          <p className="mb-3 text-xs text-muted">
-            Para os lançamentos marcados como do profissional. O paciente paga direto a ele, e este valor é descontado na folha.
-          </p>
-          <FormGrid>
-            <SelectField
-              name="ownFeeType" label="Como é cobrado" placeholder="Não cobra"
-              options={Object.entries(ownFeeTypeLabels).map(([value, label]) => ({ value, label }))}
-              defaultValue={p.ownFeeType ?? ""}
-            />
-            <TextField
-              name="ownFee" label="Valor (R$) ou percentual (%)" inputMode="decimal"
-              defaultValue={
-                p.ownFeeType === "FIXED" && p.ownFeeCents
-                  ? centsToInput(p.ownFeeCents)
-                  : p.ownFeeType === "PERCENT" && p.ownFeeBp
-                    ? String(p.ownFeeBp / 100).replace(".", ",")
-                    : ""
-              }
-              hint="Ex.: 40,00 por atendimento, ou 30 para 30%"
-            />
-          </FormGrid>
-        </div>
-
         {canEdit && (
           <FormActions>
             <SubmitButton>Salvar financeiro</SubmitButton>
