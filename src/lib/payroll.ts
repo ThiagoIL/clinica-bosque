@@ -215,7 +215,8 @@ export async function computePayroll(month: string, onlyProfessionalId?: string,
 
     // a folha do dia 5 (CLT) tem o seu próprio INSS, sobre o salário mínimo
     const inss = p.withholdsInss && gross > 0 ? (cycle === "DAY_5" ? settings.cltInssCents : settings.inssCents) : 0;
-    const invoice = p.issuesInvoice && gross > 0 ? Math.round((gross * settings.invoiceRateBp) / 10_000) : 0;
+    // nota só existe na folha do dia 10 (o CLT do dia 5 não emite)
+    const invoice = cycle !== "DAY_5" && p.issuesInvoice && gross > 0 ? Math.round((gross * settings.invoiceRateBp) / 10_000) : 0;
 
     const hasOwnFee = p.ownFeeType === "FIXED" ? !!p.ownFeeCents : p.ownFeeType === "PERCENT" ? !!p.ownFeeBp : false;
     const ownFee = !hasOwnFee

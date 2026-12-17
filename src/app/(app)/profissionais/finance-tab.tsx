@@ -3,7 +3,7 @@ import { db } from "@/lib/db";
 import { centsToInput, formatMoney } from "@/lib/money";
 import { ownFeeTypeLabels, payTypeLabels } from "@/lib/labels";
 import { computePayroll, formatHours, getFinanceSettings, monthLabel, openPayrollMonth, percent, shiftMonth } from "@/lib/payroll";
-import { ActionForm, CheckboxField, FormActions, FormGrid, SelectField, SubmitButton, TextField } from "@/components/ui/form-kit";
+import { ActionForm, FormActions, FormGrid, SelectField, SubmitButton, TextField } from "@/components/ui/form-kit";
 import { Stat } from "@/components/ui/primitives";
 import { saveProfessionalPay } from "./actions";
 import { ServiceRates } from "./service-rates";
@@ -68,12 +68,18 @@ export async function ProfessionalFinanceTab({ professionalId, canEdit }: { prof
       <ActionForm action={saveProfessionalPay}>
         <input type="hidden" name="id" value={professionalId} />
         <h3 className="mb-1 text-sm font-medium">Atendimentos da clínica: o que o profissional recebe</h3>
-        <p className="mb-3 text-xs text-muted">Do valor calculado são descontados a nota e o INSS marcados abaixo.</p>
         <PayFields
           payrollCycle={p.payrollCycle}
           payType={p.payType ?? ""}
           payRate={p.payRateCents ? centsToInput(p.payRateCents) : ""}
           payTypeOptions={Object.entries(payTypeLabels).map(([value, label]) => ({ value, label }))}
+          discounts={{
+            withholdsInss: p.withholdsInss,
+            issuesInvoice: p.issuesInvoice,
+            inssDay10: formatMoney(settings.inssCents),
+            inssDay5: formatMoney(settings.cltInssCents),
+            invoiceRate: percent(settings.invoiceRateBp),
+          }}
         >
           {shownServices.length > 0 && (
             <ServiceRates
@@ -85,21 +91,6 @@ export async function ProfessionalFinanceTab({ professionalId, canEdit }: { prof
             />
           )}
         </PayFields>
-        <div className="mt-4">
-          <FormGrid>
-            <CheckboxField
-              name="withholdsInss" label={`Descontar INSS (${formatMoney(settings.inssCents)})`}
-              defaultChecked={p.withholdsInss}
-              hint="Valor fixo por folha, descontado do profissional"
-            />
-            <CheckboxField
-              name="issuesInvoice" label={`Emite nota (${percent(settings.invoiceRateBp)})`}
-              defaultChecked={p.issuesInvoice}
-              hint="Percentual sobre o bruto, descontado do profissional"
-            />
-          </FormGrid>
-        </div>
-
         <div className="mt-6 border-t border-line pt-4">
           <h3 className="mb-1 text-sm font-medium">Atendimentos próprios: o que o profissional paga à clínica</h3>
           <p className="mb-3 text-xs text-muted">

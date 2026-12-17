@@ -1,23 +1,27 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import { FormGrid, SelectField, TextField } from "@/components/ui/form-kit";
+import { CheckboxField, FormGrid, SelectField, TextField } from "@/components/ui/form-kit";
 
 /**
  * Forma de pagamento do profissional: escolhe a folha (dia 10 por atendimentos ou dia 5 CLT).
- * Na folha do dia 5 só há o valor fixo mensal; na do dia 10 vêm a forma de pagamento e os valores por serviço.
+ * Na folha do dia 5 só há o valor fixo mensal e o INSS do salário mínimo; na do dia 10 vêm a forma de pagamento, os
+ * valores por serviço, o INSS e a nota.
  */
 export function PayFields({
   payrollCycle,
   payType,
   payRate,
   payTypeOptions,
+  discounts,
   children,
 }: {
   payrollCycle: string;
   payType: string;
   payRate: string;
   payTypeOptions: { value: string; label: string }[];
+  /** descontos: o INSS de cada folha (já formatado) e a nota, que só existe na folha do dia 10 */
+  discounts: { withholdsInss: boolean; issuesInvoice: boolean; inssDay10: string; inssDay5: string; invoiceRate: string };
   /** valores por serviço: só na folha do dia 10 */
   children: ReactNode;
 }) {
@@ -58,6 +62,27 @@ export function PayFields({
         )}
       </FormGrid>
       {!clt && children}
+
+      <div className="mt-4">
+        <p className="mb-3 text-xs text-muted">
+          {clt ? "Do valor fixo é descontado o INSS marcado abaixo." : "Do valor calculado são descontados a nota e o INSS marcados abaixo."}
+        </p>
+        <FormGrid>
+          <CheckboxField
+            name="withholdsInss"
+            label={clt ? `Descontar INSS do salário mínimo (${discounts.inssDay5})` : `Descontar INSS (${discounts.inssDay10})`}
+            defaultChecked={discounts.withholdsInss}
+            hint="Valor fixo por folha, descontado do profissional"
+          />
+          {!clt && (
+            <CheckboxField
+              name="issuesInvoice" label={`Emite nota (${discounts.invoiceRate})`}
+              defaultChecked={discounts.issuesInvoice}
+              hint="Percentual sobre o bruto, descontado do profissional"
+            />
+          )}
+        </FormGrid>
+      </div>
     </>
   );
 }

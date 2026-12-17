@@ -142,7 +142,8 @@ export async function saveProfessionalPay(_: FormState, formData: FormData): Pro
     await db.$transaction([
       db.professional.update({
         where: { id },
-        data: { payrollCycle, payType, payRateCents: payType ? payRate : null, withholdsInss, issuesInvoice, ownFeeType, ownFeeCents, ownFeeBp },
+        // nota é só da folha do dia 10: o CLT (dia 5) não emite
+        data: { payrollCycle, payType, payRateCents: payType ? payRate : null, withholdsInss, issuesInvoice: payrollCycle === "DAY_5" ? false : issuesInvoice, ownFeeType, ownFeeCents, ownFeeBp },
       }),
       db.professionalRate.deleteMany({ where: { professionalId: id } }),
       ...(payType && payType !== "MONTHLY"
