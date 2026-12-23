@@ -12,12 +12,14 @@ import { formatMoney, splitCents } from "@/lib/money";
 import { checkSchedule } from "@/lib/scheduling";
 import { patientFixedMonthly, syncPatientMonthly } from "@/lib/monthly";
 import {
-  NeedsConfirmation, UserError, checkbox, dateField, integer, money, optional, optionalDate, optionalMoney, parseForm,
+  NeedsConfirmation, UserError, checkbox, dateField, integer, money, optional, optionalDate, optionalId, optionalMoney, parseForm,
   requiredEnum, selectId, timeField, type FormState,
 } from "@/lib/form";
 
 const createSchema = z.object({
   patientId: selectId("o paciente"),
+  /** plano deste lançamento (vem preenchido com o do paciente) */
+  healthPlanId: optionalId(),
   professionalId: selectId("o profissional"),
   serviceId: selectId("o serviço"),
   kind: requiredEnum(["CONSULTATION", "RETURN", "SESSION"], "Tipo do atendimento"),
@@ -121,6 +123,10 @@ export async function createEngagement(_: FormState, formData: FormData): Promis
     if (!professional.active) throw new UserError("Este profissional está inativo.", { professionalId: "Profissional inativo" });
     if (!professional.attends) throw new UserError("Este cadastro não atende pacientes.", { professionalId: "Não atende pacientes" });
 
+    if (d.healthPlanId && !(await db.healthPlan.findUnique({ where: { id: d.healthPlanId }, select: { id: true } }))) {
+      throw new UserError("Plano de saúde não encontrado.", { healthPlanId: "Plano inválido" });
+    }
+
     const slots = dates.map((date) => {
       const startsAt = zoned(date, d.startTime);
       return { date, startsAt, endsAt: addMinutes(startsAt, d.durationMinutes) };
@@ -141,7 +147,7 @@ export async function createEngagement(_: FormState, formData: FormData): Promis
           patientId: patient.id,
           professionalId: professional.id,
           serviceId: service.id,
-          healthPlanId: patient.healthPlanId,
+          healthPlanId: d.healthPlanId ?? patient.healthPlanId,
           kind: d.kind,
           aba: d.aba,
           ownership: d.ownership,

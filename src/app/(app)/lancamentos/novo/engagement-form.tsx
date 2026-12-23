@@ -39,6 +39,8 @@ export function EngagementForm({ defaultPatient, professionals, services, plans,
   const particularId = plans.find((p) => p.isDefault)?.id;
   const [patientId, setPatientId] = useState(defaults.patientId ?? "");
   const [patientPlanId, setPatientPlanId] = useState<string | null>(defaultPatient?.planId ?? null);
+  // plano deste lançamento: começa com o do cadastro do paciente e pode ser trocado aqui
+  const [planId, setPlanId] = useState(defaultPatient?.planId ?? particularId ?? "");
   const [fixedMonthly, setFixedMonthly] = useState<{ number: number; cents: number } | null>(defaultFixedMonthly);
   const [kind, setKind] = useState("SESSION");
   const [serviceId, setServiceId] = useState("");
@@ -60,10 +62,10 @@ export function EngagementForm({ defaultPatient, professionals, services, plans,
   const [separate, setSeparate] = useState(false);
   const covered = !own && !!fixedMonthly && !separate;
 
-  const plan = plans.find((p) => p.id === patientPlanId) ?? plans.find((p) => p.isDefault);
+  const patientPlan = plans.find((p) => p.id === patientPlanId) ?? plans.find((p) => p.isDefault);
   const service = services.find((s) => s.id === serviceId);
 
-  /** Sugere o valor da tabela de preços do plano do paciente (ou do Particular, se o plano não tiver). */
+  /** Sugere o valor da tabela de preços do plano do lançamento (ou do Particular, se o plano não tiver). */
   function suggestPrice(svc: ServiceOption | undefined, pat: { planId: string | null } | undefined) {
     if (!svc) {
       setUnitPrice("");
@@ -86,19 +88,26 @@ export function EngagementForm({ defaultPatient, professionals, services, plans,
   }
 
   function onPatientChange(id: string, option: AsyncOption | null) {
-    const planId = option?.meta?.planId ?? null;
+    const registered = option?.meta?.planId ?? null;
+    const planId = registered ?? particularId ?? "";
     const fixedNumber = Number(option?.meta?.fixedNumber);
     setFixedMonthly(fixedNumber ? { number: fixedNumber, cents: Number(option?.meta?.fixedCents) || 0 } : null);
     setPatientId(id);
-    setPatientPlanId(planId);
+    setPatientPlanId(registered);
+    setPlanId(planId);
     if (service) suggestPrice(service, id ? { planId } : undefined);
+  }
+
+  function onPlanChange(id: string) {
+    setPlanId(id);
+    if (service) suggestPrice(service, { planId: id });
   }
 
   function onServiceChange(id: string) {
     setServiceId(id);
     const svc = services.find((s) => s.id === id);
     if (svc) setDuration(String(svc.duration));
-    suggestPrice(svc, patientId ? { planId: patientPlanId } : undefined);
+    suggestPrice(svc, { planId });
   }
 
   const untilResolved =
@@ -132,7 +141,18 @@ export function EngagementForm({ defaultPatient, professionals, services, plans,
             name="patientId" label="Paciente" required value={patientId} onChange={onPatientChange}
             endpoint="/api/busca/pacientes"
             initial={defaultPatient ? { value: defaultPatient.id, label: defaultPatient.name } : null}
-            hint={patientId ? `Plano de saúde: ${plan?.name ?? "Particular"}` : "Digite parte do nome, CPF ou telefone para buscar"}
+            hint={patientId ? undefined : "Digite parte do nome, CPF ou telefone para buscar"}
+          />
+          <SelectField
+            name="healthPlanId" label="Plano de saúde" required allowEmpty={false}
+            options={plans.map((p) => ({ value: p.id, label: p.name }))} value={planId} onChange={onPlanChange}
+            hint={
+              !patientId
+                ? undefined
+                : planId === patientPlan?.id
+                  ? "Plano do cadastro do paciente"
+                  : `No cadastro do paciente: ${patientPlan?.name ?? "Particular"}. A troca vale só para este lançamento.`
+            }
           />
           <SearchSelectField
             name="professionalId" label="Profissional" required defaultValue={defaults.professionalId}
