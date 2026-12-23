@@ -12,9 +12,23 @@ export type FormState = {
   /** Lista de detalhes exibida abaixo da mensagem (ex.: linhas com problema na importação de planilha). */
   details?: string[];
   /** A ação pede confirmação antes de gravar (ex.: já há atendimento no horário). Confirmar reenvia com confirmOverlap=1. */
-  confirm?: { message: string; details: string[] };
+  confirm?: Confirmation;
   /** Valores enviados, devolvidos para repreencher o formulário após um erro. */
   values?: Record<string, string>;
+};
+
+/** O que a janela de confirmação mostra e o que ela devolve ao confirmar. Sem extras, é a de conflito de horário. */
+export type Confirmation = {
+  message: string;
+  details: string[];
+  title?: string;
+  question?: string;
+  yes?: string;
+  no?: string;
+  /** campos acrescentados ao envio quando confirma (padrão: confirmOverlap=1) */
+  set?: Record<string, string>;
+  /** caixas de marcar; as marcadas vão no envio, cada uma como `name`=`value` */
+  choices?: { name: string; value: string; label: string }[];
 };
 
 export function formValues(formData: FormData): Record<string, string> {
@@ -39,7 +53,7 @@ export class UserError extends Error {
 
 /** Nada foi gravado: o usuário precisa confirmar antes (vira `FormState.confirm`). */
 export class NeedsConfirmation extends Error {
-  constructor(message: string, public details: string[] = []) {
+  constructor(message: string, public details: string[] = [], public extra: Omit<Confirmation, "message" | "details"> = {}) {
     super(message);
   }
 }

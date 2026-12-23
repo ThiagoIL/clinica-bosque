@@ -15,6 +15,7 @@ export function AbaFields({
   alreadyMonthly,
   monthlyScope,
   coveredBy,
+  separateFrom,
   children,
 }: {
   defaultChecked: boolean;
@@ -25,6 +26,8 @@ export function AbaFields({
   monthlyScope: "PATIENT" | "SERVICE";
   /** O paciente tem mensalidade fixa de todos os serviços em OUTRO lançamento: este já está incluído nela. */
   coveredBy: { number: number; amount: string } | null;
+  /** Cobrado à parte da mensalidade fixa deste lançamento: a mensalidade aqui só pode ser deste serviço. */
+  separateFrom: number | null;
   /** campos de valor de quem não é ABA */
   children: ReactNode;
 }) {
@@ -38,7 +41,8 @@ export function AbaFields({
       {coveredBy ? (
         <p className="rounded-lg bg-accent-50 px-3 py-2 text-xs text-accent-700 sm:col-span-2">
           Este paciente tem <strong>mensalidade fixa de todos os serviços</strong> (lançamento #{coveredBy.number}, R$ {coveredBy.amount} por
-          mês): este lançamento já está incluído nela e não gera conta a receber própria.
+          mês): este lançamento está incluído nela e não gera conta a receber própria. Para cobrar este serviço à parte, use o botão na
+          tela do lançamento.
         </p>
       ) : null}
       {!coveredBy && aba && !alreadyMonthly && (
@@ -53,6 +57,12 @@ export function AbaFields({
       )}
       {coveredBy ? null : aba && chargeBy === "MONTHLY" ? (
         <>
+          {separateFrom ? (
+            <p className="rounded-lg bg-canvas px-3 py-2 text-xs text-muted sm:col-span-2">
+              Cobrado à parte da mensalidade fixa (lançamento #{separateFrom}): esta mensalidade vale <strong>só para este serviço</strong>.
+              <input type="hidden" name="monthlyScope" value="SERVICE" />
+            </p>
+          ) : (
           <SelectField
             name="monthlyScope" label="Esta mensalidade vale para" allowEmpty={false} span={2}
             defaultValue={monthlyScope}
@@ -62,6 +72,7 @@ export function AbaFields({
             ]}
             hint="Em cada caso é gerada uma única conta a receber por mês (por paciente ou por serviço), e não uma por atendimento nem por lançamento"
           />
+          )}
           <TextField
             name="monthly" label="Mensalidade (R$)" inputMode="decimal" defaultValue={monthly}
             hint={

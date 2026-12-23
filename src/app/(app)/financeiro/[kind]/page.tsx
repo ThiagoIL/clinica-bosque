@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { Pencil, Plus, Trash2 } from "lucide-react";
 import type { Prisma } from "@/generated/prisma/client";
 import { db } from "@/lib/db";
-import { dateOnly, formatDate, isDateString, todayString } from "@/lib/dates";
+import { dateOnly, endOfMonth, formatDate, isDateString, todayString } from "@/lib/dates";
 import { formatMoney } from "@/lib/money";
 import { entryDisplayStatus } from "@/lib/status";
 import { getFinanceOptions, kindFromSlug } from "@/lib/finance";
@@ -49,6 +49,10 @@ export default async function EntriesPage({
   const aba = income ? (param(sp.aba) ?? "") : "";
   const page = Math.max(1, Number(param(sp.page)) || 1);
   const today = dateOnly(todayString());
+  // sem período escolhido, o "em aberto" é o que está vencido mais o mês atual (as cobranças futuras não entram)
+  const hasPeriod = !!(from || to);
+  const monthEnd = dateOnly(endOfMonth(todayString()));
+  const openWhere: Prisma.FinancialEntryWhereInput = hasPeriod ? { status: "PENDING" } : { status: "PENDING", dueDate: { lte: monthEnd } };
 
   const base: Prisma.FinancialEntryWhereInput = {
     kind,
@@ -67,7 +71,9 @@ export default async function EntriesPage({
 
   const statusWhere: Prisma.FinancialEntryWhereInput =
     status === "open"
-      ? { status: "PENDING" }
+      ? openWhere
+      : status === "open_all"
+        ? { status: "PENDING" }
       : status === "overdue"
         ? { status: "PENDING", dueDate: { lt: today } }
         : status === "paid"
@@ -78,7 +84,7 @@ export default async function EntriesPage({
   // quando há filtro de período e de status vencido, o gte/lte do período precisa conviver com lt
   const where: Prisma.FinancialEntryWhereInput = { AND: [baseFiltered, statusWhere] };
 
-  const [entries, total, byStatus, overdueSum, parties, partyFilter, payrollOpen, options] = await Promise.all([
+  const [entries, total, byStatus, openSum, overdueSum, parties, partyFilter, payrollOpen, options] = await Promise.all([
     db.financialEntry.findMany({
       where,
       orderBy: [{ dueDate: "asc" }, { createdAt: "asc" }],
@@ -88,6 +94,7 @@ export default async function EntriesPage({
     }),
     db.financialEntry.count({ where }),
     db.financialEntry.groupBy({ by: ["status"], where: baseFiltered, _sum: { amountCents: true, paidAmountCents: true } }),
+    db.financialEntry.aggregate({ where: { AND: [baseFiltered, openWhere] }, _sum: { amountCents: true } }),
     db.financialEntry.aggregate({ where: { AND: [baseFiltered, { status: "PENDING", dueDate: { lt: today } }] }, _sum: { amountCents: true } }),
     // pacientes são milhares: o filtro busca ao digitar; só o já escolhido vem agora. Favorecidos (poucos) vêm todos.
     income
@@ -109,7 +116,8 @@ export default async function EntriesPage({
   // uma linha por folha (mês + dia 10 ou dia 5)
   const payrollMonths = [...new Set(payrollOpen.map((g) => `${g.payrollMonth!}|${g.payrollCycle}`))].sort();
 
-  const pending = byStatus.find((s) => s.status === "PENDING")?._sum.amountCents ?? 0;
+  const pending = openSum._sum.amountCents ?? 0;
+  const monthName = monthLabel(todayString().slice(0, 7));
   const paid = byStatus.find((s) => s.status === "PAID")?._sum.paidAmountCents ?? 0;
   const overdue = overdueSum._sum.amountCents ?? 0;
 
@@ -127,7 +135,11 @@ export default async function EntriesPage({
       {!income && <PayablesTabs current="contas" />}
 
       <div className="mb-4 grid gap-3 sm:grid-cols-3">
-        <Stat label="Em aberto" value={formatMoney(pending)} tone="warn" />
+        <Stat
+          label={hasPeriod ? "Em aberto no período" : income ? "A receber este mês" : "A pagar este mês"}
+          value={formatMoney(pending)} tone="warn"
+          hint={hasPeriod ? undefined : `Vencidas + ${monthName}`}
+        />
         <Stat label="Vencido" value={formatMoney(overdue)} tone={overdue > 0 ? "bad" : "default"} />
         <Stat label={income ? "Recebido" : "Pago"} value={formatMoney(paid)} tone="good" />
       </div>
@@ -206,7 +218,8 @@ export default async function EntriesPage({
         <StatusFilter
           value={status}
           options={[
-            { value: "open", label: "Em aberto" },
+            { value: "open", label: hasPeriod ? "Em aberto" : "Vencidas e do mês" },
+            { value: "open_all", label: "Todas em aberto (com as futuras)" },
             { value: "overdue", label: "Vencidas" },
             { value: "paid", label: income ? "Recebidas" : "Pagas" },
             { value: "canceled", label: "Canceladas" },

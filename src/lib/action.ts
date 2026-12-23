@@ -59,7 +59,7 @@ export async function runAction(
     }
     outcome = await fn(user);
   } catch (error) {
-    if (error instanceof NeedsConfirmation) return { confirm: { message: error.message, details: error.details }, values };
+    if (error instanceof NeedsConfirmation) return { confirm: { message: error.message, details: error.details, ...error.extra }, values };
     if (error instanceof UserError) return { error: error.message, fieldErrors: error.fieldErrors, values };
     const friendly = friendlyDatabaseError(error);
     if (friendly) return { error: friendly, values };

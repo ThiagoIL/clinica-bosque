@@ -542,6 +542,8 @@ model Engagement {
   ownership       Ownership        @default(CLINIC)
   /// Só vale para billingMode MONTHLY: mensalidade única do paciente ou só deste serviço.
   monthlyScope    MonthlyScope     @default(PATIENT)
+  /// Cobrado à parte mesmo que o paciente tenha mensalidade fixa de todos os serviços.
+  separateFromMonthly Boolean      @default(false)
   notes           String?
   createdAt       DateTime         @default(now())
   updatedAt       DateTime         @updatedAt

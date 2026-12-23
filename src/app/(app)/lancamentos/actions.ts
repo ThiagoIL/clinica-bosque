@@ -1,17 +1,18 @@
 "use server";
 
 import { z } from "zod";
+import type { Prisma } from "@/generated/prisma/client";
 import { db } from "@/lib/db";
 import { runAction } from "@/lib/action";
 import { assertOwnProfessional } from "@/lib/scope";
 import {
   MAX_OCCURRENCES, addMinutes, addMonths, dateOnly, dateOnlyToString, endOfMonth, isDateString, localParts, occurrenceDates, zoned,
 } from "@/lib/dates";
-import { splitCents } from "@/lib/money";
+import { formatMoney, splitCents } from "@/lib/money";
 import { checkSchedule } from "@/lib/scheduling";
 import { patientFixedMonthly, syncPatientMonthly } from "@/lib/monthly";
 import {
-  UserError, checkbox, dateField, integer, money, optional, optionalDate, optionalMoney, parseForm,
+  NeedsConfirmation, UserError, checkbox, dateField, integer, money, optional, optionalDate, optionalMoney, parseForm,
   requiredEnum, selectId, timeField, type FormState,
 } from "@/lib/form";
 
@@ -48,6 +49,8 @@ const createSchema = z.object({
     .optional()
     .transform((v) => Math.min(60, Math.max(1, Number(v) || 1))),
   firstDueDate: optionalDate("Primeiro vencimento"),
+  /** paciente com mensalidade fixa: este serviço é cobrado à parte dela */
+  separateFromMonthly: checkbox(),
   notes: optional(1000),
 });
 
@@ -94,8 +97,11 @@ export async function createEngagement(_: FormState, formData: FormData): Promis
 
     // ── valores ──
     const own = d.ownership === "PROFESSIONAL";
-    // paciente com mensalidade fixa (todos os serviços): este lançamento já está incluído nela e não gera cobrança
-    const covered = !own && !!(await patientFixedMonthly(db, d.patientId));
+    // paciente com mensalidade fixa (todos os serviços): este lançamento está incluído nela e não gera cobrança,
+    // a não ser que seja marcado para cobrar à parte
+    const fixed = own ? null : await patientFixedMonthly(db, d.patientId);
+    const separate = !!fixed && d.separateFromMonthly;
+    const covered = !!fixed && !separate;
     const billingMode = own || covered ? ("PER_SESSION" as const) : d.billingMode;
     const unitPrice = covered ? 0 : d.unitPrice;
     const gross = quantity * unitPrice;
@@ -143,6 +149,7 @@ export async function createEngagement(_: FormState, formData: FormData): Promis
           unitPriceCents: unitPrice,
           discountCents: discount,
           totalCents: total,
+          separateFromMonthly: separate,
           recurrence: d.recurrence,
           weekdays: d.recurrence === "MONTHLY" || d.recurrence === "NONE" ? [] : weekdays,
           repeatEnd: d.recurrence === "NONE" ? "COUNT" : d.repeatEnd,
@@ -335,12 +342,27 @@ export async function updateEngagement(_: FormState, formData: FormData): Promis
         if (discount > gross) throw new UserError("O desconto não pode ser maior que o valor total.", { discount: "Maior que o total" });
         const total = gross - discount;
         const shares = splitCents(total, e.quantity);
+        // lançamento sem valor nenhum até agora (estava incluído na mensalidade fixa): as cobranças nascem agora
+        const neverCharged = e.ownership === "CLINIC" && e.entries.length === 0 && e.unitPriceCents === 0;
+        const category = neverCharged ? await tx.financialCategory.findFirst({ where: { name: "Atendimentos", kind: "INCOME" } }) : null;
         for (const a of e.appointments) {
           if (a.status === "CANCELED" || !a.sequence) continue;
           const entry = e.entries.find((x) => x.appointmentId === a.id);
           if (entry && entry.status !== "PENDING") continue; // já pago: não mexe
           await tx.appointment.update({ where: { id: a.id }, data: { priceCents: shares[a.sequence - 1] } });
           if (entry) await tx.financialEntry.update({ where: { id: entry.id }, data: { amountCents: shares[a.sequence - 1] } });
+          else if (neverCharged && shares[a.sequence - 1] > 0) {
+            await tx.financialEntry.create({
+              data: {
+                kind: "INCOME", patientId: e.patientId, engagementId: e.id, appointmentId: a.id, categoryId: category?.id ?? null,
+                description:
+                  e.quantity > 1
+                    ? `${service.name} — sessão ${a.sequence}/${e.quantity} — ${e.patient.name}`
+                    : `${service.name} — ${e.patient.name}`,
+                amountCents: shares[a.sequence - 1], dueDate: dateOnly(localParts(a.startsAt).date),
+              },
+            });
+          }
         }
         priceData = { unitPriceCents: unit, discountCents: discount, totalCents: total };
       }
@@ -357,7 +379,15 @@ export async function updateEngagement(_: FormState, formData: FormData): Promis
         const currentDue = e.firstDueDate ? dateOnlyToString(e.firstDueDate) : null;
         const first = d.firstDueDate ?? currentDue ?? localParts(sessions[0].startsAt).date;
 
-        if (!wasMonthly || monthly !== e.unitPriceCents || first !== currentDue || d.monthlyScope !== e.monthlyScope) {
+        // cobrado à parte de uma mensalidade fixa de outro lançamento: a dele é só deste serviço
+        const otherFixed = await patientFixedMonthly(tx, e.patientId, e.id);
+        const scope = e.separateFromMonthly && otherFixed ? "SERVICE" : d.monthlyScope;
+        const becomesFixed = scope === "PATIENT" && !(wasMonthly && e.monthlyScope === "PATIENT") && e.ownership === "CLINIC";
+        if (becomesFixed && !otherFixed) await decideIncluded(tx, e, formData);
+        // virou a mensalidade de todos os serviços: ele próprio deixa de ser "à parte"
+        if (scope === "PATIENT" && e.separateFromMonthly) priceData = { separateFromMonthly: false };
+
+        if (!wasMonthly || monthly !== e.unitPriceCents || first !== currentDue || scope !== e.monthlyScope) {
           const months = [...new Set(sessions.map((a) => localParts(a.startsAt).date.slice(0, 7)))];
           // sai o que estava em aberto neste lançamento (por sessão ou mensalidades antigas); o que já foi pago fica
           await tx.financialEntry.deleteMany({ where: { engagementId: e.id, status: { not: "PAID" } } });
@@ -369,8 +399,9 @@ export async function updateEngagement(_: FormState, formData: FormData): Promis
             await tx.appointment.update({ where: { id: a.id }, data: { priceCents: shares[i] } });
           }
           priceData = {
+            ...priceData,
             billingMode: "MONTHLY" as const, unitPriceCents: monthly, discountCents: 0, totalCents: total,
-            installments: months.length, firstDueDate: dateOnly(first), monthlyScope: d.monthlyScope,
+            installments: months.length, firstDueDate: dateOnly(first), monthlyScope: scope,
           };
         }
       }
@@ -383,6 +414,82 @@ export async function updateEngagement(_: FormState, formData: FormData): Promis
       if (monthlyChanged || e.billingMode === "MONTHLY") await syncPatientMonthly(tx, e.patientId);
     });
     return { redirectTo: `/lancamentos/${d.id}` };
+  });
+}
+
+/**
+ * O lançamento vai virar a mensalidade fixa (todos os serviços) do paciente. Se ele tem outros serviços lançados,
+ * pergunta antes quais estão incluídos nela: só os marcados têm as cobranças canceladas; os demais seguem à parte.
+ */
+async function decideIncluded(
+  tx: Prisma.TransactionClient,
+  engagement: { id: string; patientId: string },
+  formData: FormData,
+) {
+  const others = await tx.engagement.findMany({
+    where: {
+      patientId: engagement.patientId, id: { not: engagement.id }, ownership: "CLINIC", status: { not: "CANCELED" },
+      NOT: { billingMode: "MONTHLY", monthlyScope: "PATIENT" },
+      OR: [{ status: "ACTIVE" }, { entries: { some: { status: "PENDING" } } }],
+    },
+    orderBy: { number: "asc" },
+    include: { service: { select: { name: true } }, entries: { where: { status: "PENDING" }, select: { amountCents: true } } },
+  });
+  if (others.length === 0) return;
+
+  if (formData.get("monthlyAsked") !== "1") {
+    throw new NeedsConfirmation("Este paciente tem outros serviços lançados.", [], {
+      title: "Mensalidade de todos os serviços",
+      question:
+        "Marque os que já estão incluídos nesta mensalidade: as cobranças em aberto deles serão canceladas. Os não marcados continuam sendo cobrados à parte.",
+      yes: "Salvar",
+      no: "Voltar sem salvar",
+      set: { monthlyAsked: "1" },
+      choices: others.map((o) => {
+        const total = o.entries.reduce((sum, x) => sum + x.amountCents, 0);
+        const charge =
+          o.billingMode === "MONTHLY"
+            ? `mensalidade de ${formatMoney(o.unitPriceCents)}`
+            : o.entries.length
+              ? `${o.entries.length} cobrança(s) em aberto, ${formatMoney(total)}`
+              : "sem cobrança em aberto";
+        return { name: "includeInMonthly", value: o.id, label: `#${o.number} ${o.service.name}: ${charge}` };
+      }),
+    });
+  }
+
+  const included = new Set(formData.getAll("includeInMonthly").map(String));
+  for (const o of others) {
+    const separate = !included.has(o.id);
+    await tx.engagement.update({
+      where: { id: o.id },
+      // a mensalidade cobrada à parte passa a valer só para o serviço dela
+      data: { separateFromMonthly: separate, ...(separate && o.billingMode === "MONTHLY" ? { monthlyScope: "SERVICE" as const } : {}) },
+    });
+  }
+}
+
+const separateSchema = z.object({ id: selectId("o lançamento"), separate: z.enum(["1", "0"]) });
+
+/** Cobra este lançamento à parte da mensalidade fixa do paciente, ou o devolve para dentro dela. */
+export async function setSeparateFromMonthly(_: FormState, formData: FormData): Promise<FormState> {
+  const parsed = parseForm(separateSchema, formData);
+  if (parsed.state) return parsed.state;
+  const separate = parsed.data.separate === "1";
+  return runAction("LANCAMENTOS", formData, async (user) => {
+    const { id } = parsed.data;
+    await db.$transaction(async (tx) => {
+      const e = await tx.engagement.findUnique({ where: { id } });
+      if (!e) throw new UserError("Lançamento não encontrado.");
+      await assertOwnProfessional(user.id, e.professionalId);
+      if (e.status === "CANCELED" || e.ownership !== "CLINIC") throw new UserError("Este lançamento não gera cobrança da clínica.");
+      await tx.engagement.update({
+        where: { id },
+        data: { separateFromMonthly: separate, ...(separate && e.billingMode === "MONTHLY" ? { monthlyScope: "SERVICE" as const } : {}) },
+      });
+      await syncPatientMonthly(tx, e.patientId); // devolve ou cancela as cobranças
+    });
+    return { success: separate ? "Agora é cobrado à parte da mensalidade." : "Incluído na mensalidade do paciente." };
   });
 }
 

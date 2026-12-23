@@ -4,6 +4,9 @@ import { addMonths, dateOnly, dateOnlyToString, localParts } from "@/lib/dates";
 
 type Tx = Prisma.TransactionClient;
 
+/** Observação das cobranças canceladas por estarem na mensalidade fixa: é por ela que voltam quando deixam de estar. */
+const INCLUDED_NOTE = "Incluída na mensalidade fixa do paciente (todos os serviços).";
+
 const monthLabel = (month: string) => `${month.slice(5)}/${month.slice(0, 4)}`;
 
 /** Meses de calendário entre dois "AAAA-MM" (b - a). */
@@ -16,7 +19,8 @@ function joinNames(names: string[]) {
 
 /**
  * Mensalidade fixa do paciente: lançamento em mensalidade que vale para TODOS os serviços dele (da clínica, em andamento).
- * Quando existe, todos os outros lançamentos do paciente já estão incluídos nela: não geram cobrança própria.
+ * Quando existe, os outros lançamentos do paciente estão incluídos nela e não geram cobrança própria, a não ser os
+ * marcados como "cobrado à parte" (`separateFromMonthly`).
  * `excludeEngagementId` é para perguntar "e além deste lançamento?".
  */
 export async function patientFixedMonthly(client: Pick<typeof db, "engagement">, patientId: string, excludeEngagementId?: string) {
@@ -42,7 +46,8 @@ export type MonthlySyncResult = { created: number; updated: number; removed: num
  *  - vencimento: a partir do primeiro vencimento informado, um mês depois do outro;
  *  - o que já foi pago nunca é mexido nem cobrado de novo: mensalidades pagas (inclusive as antigas, uma por
  *    lançamento) e o que foi pago nas cobranças por sessão de antes da mensalidade (abatido dos primeiros meses);
- *  - contas em aberto que sobrarem (mês sem sessão, valor mudou, lançamento cancelado ou apagado) são removidas.
+ *  - contas em aberto que sobrarem (mês sem sessão, valor mudou, lançamento cancelado ou apagado) são removidas;
+ *  - cobrança cancelada por estar incluída na mensalidade fixa volta a valer quando deixa de estar.
  * Seguro de repetir: sem nada para mudar, não muda nada. Chamar dentro da transação que alterou o lançamento.
  */
 export async function syncPatientMonthly(tx: Tx, patientId: string): Promise<MonthlySyncResult> {
@@ -61,7 +66,15 @@ export async function syncPatientMonthly(tx: Tx, patientId: string): Promise<Mon
     where: { patientId, kind: "INCOME", monthlyMonth: { not: null }, status: { not: "CANCELED" } },
     orderBy: { createdAt: "asc" },
   });
-  if (engagements.length === 0 && consolidated.length === 0) return result;
+  // canceladas antes por estarem na mensalidade fixa: podem ter de voltar
+  const included = await tx.financialEntry.findMany({
+    where: { patientId, kind: "INCOME", status: "CANCELED", notes: INCLUDED_NOTE },
+    include: {
+      engagement: { select: { status: true, separateFromMonthly: true } },
+      appointment: { select: { status: true, startsAt: true } },
+    },
+  });
+  if (engagements.length === 0 && consolidated.length === 0 && included.length === 0) return result;
 
   const monthsOf = (e: (typeof engagements)[number]) => [...new Set(e.appointments.map((a) => localParts(a.startsAt).date.slice(0, 7)))];
   const paidAmount = (e: { paidAmountCents: number | null; amountCents: number }) => e.paidAmountCents ?? e.amountCents;
@@ -85,12 +98,15 @@ export async function syncPatientMonthly(tx: Tx, patientId: string): Promise<Mon
     result.removed += legacyOpen.length;
   }
 
-  // com mensalidade de todos os serviços, as mensalidades "só de um serviço" já estão incluídas nela: não geram conta
-  const allKeys = [...new Set(engagements.map(keyOf))];
-  const keys = allKeys.includes("") ? [""] : allKeys;
+  // com mensalidade de todos os serviços, as mensalidades "só de um serviço" já estão incluídas nela (não geram conta),
+  // a não ser as marcadas como cobradas à parte
+  const charging = engagements.some((e) => keyOf(e) === "")
+    ? engagements.filter((e) => keyOf(e) === "" || e.separateFromMonthly)
+    : engagements;
+  const keys = [...new Set(charging.map(keyOf))];
   const coveredMonths = new Set<string>();
   for (const key of keys) {
-    const group = engagements.filter((e) => keyOf(e) === key);
+    const group = charging.filter((e) => keyOf(e) === key);
 
     // meses, valor e serviços de cada mês
     const amount = new Map<string, number>();
@@ -177,7 +193,7 @@ export async function syncPatientMonthly(tx: Tx, patientId: string): Promise<Mon
   if (coveredMonths.size > 0) {
     const others = await tx.engagement.findMany({
       where: {
-        patientId, ownership: "CLINIC", status: { not: "CANCELED" },
+        patientId, ownership: "CLINIC", status: { not: "CANCELED" }, separateFromMonthly: false,
         NOT: { billingMode: "MONTHLY", monthlyScope: "PATIENT" },
       },
       select: { id: true },
@@ -191,11 +207,21 @@ export async function syncPatientMonthly(tx: Tx, patientId: string): Promise<Mon
       if (ids.length) {
         await tx.financialEntry.updateMany({
           where: { id: { in: ids } },
-          data: { status: "CANCELED", notes: "Incluída na mensalidade fixa do paciente (todos os serviços)." },
+          data: { status: "CANCELED", notes: INCLUDED_NOTE },
         });
         result.removed += ids.length;
       }
     }
+  }
+
+  // deixou de estar incluída (cobrado à parte, ou o mês não tem mais mensalidade fixa): a cobrança volta como estava.
+  // Sessão cancelada continua sem cobrança.
+  for (const entry of included) {
+    if (!entry.engagement || entry.engagement.status === "CANCELED" || entry.appointment?.status === "CANCELED") continue;
+    const due = entry.appointment ? localParts(entry.appointment.startsAt).date : dateOnlyToString(entry.dueDate);
+    if (!entry.engagement.separateFromMonthly && coveredMonths.has(due.slice(0, 7))) continue;
+    await tx.financialEntry.update({ where: { id: entry.id }, data: { status: "PENDING", notes: null, dueDate: dateOnly(due) } });
+    result.updated += 1;
   }
 
   // mensalidades que não existem mais (todos os lançamentos delas cancelados ou apagados): saem as contas em aberto

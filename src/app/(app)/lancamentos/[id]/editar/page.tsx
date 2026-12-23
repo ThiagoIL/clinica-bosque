@@ -51,7 +51,8 @@ export default async function EditEngagementPage({ params }: { params: Promise<{
 
   // paciente com mensalidade fixa de todos os serviços em outro lançamento: este está incluído nela
   const isFixedMonthly = e.billingMode === "MONTHLY" && e.monthlyScope === "PATIENT";
-  const coveredBy = e.ownership === "CLINIC" && !isFixedMonthly ? await patientFixedMonthly(db, e.patientId, e.id) : null;
+  const otherFixed = e.ownership === "CLINIC" && !isFixedMonthly ? await patientFixedMonthly(db, e.patientId, e.id) : null;
+  const coveredBy = e.separateFromMonthly ? null : otherFixed;
   const perSession = e.billingMode === "PER_SESSION";
   const paid = e.entries.filter((x) => x.status === "PAID").length;
   // "bloquear horário": marcado quando todas as sessões futuras em aberto já estão bloqueadas
@@ -102,6 +103,7 @@ export default async function EditEngagementPage({ params }: { params: Promise<{
                 defaultChecked={e.aba}
                 alreadyMonthly={e.billingMode === "MONTHLY"}
                 monthlyScope={e.monthlyScope}
+                separateFrom={e.separateFromMonthly && otherFixed ? otherFixed.number : null}
                 coveredBy={coveredBy ? { number: coveredBy.number, amount: centsToInput(coveredBy.unitPriceCents) } : null}
                 monthly={e.billingMode === "MONTHLY" ? centsToInput(e.unitPriceCents) : ""}
                 firstDueDate={e.billingMode === "MONTHLY" && e.firstDueDate ? dateOnlyToString(e.firstDueDate) : ""}

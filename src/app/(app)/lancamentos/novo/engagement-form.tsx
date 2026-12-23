@@ -57,7 +57,8 @@ export function EngagementForm({ defaultPatient, professionals, services, plans,
   const [ownership, setOwnership] = useState("CLINIC");
   const own = ownership === "PROFESSIONAL";
   // paciente com mensalidade fixa de todos os serviços: este lançamento já está incluído nela e não tem valor próprio
-  const covered = !own && !!fixedMonthly;
+  const [separate, setSeparate] = useState(false);
+  const covered = !own && !!fixedMonthly && !separate;
 
   const plan = plans.find((p) => p.id === patientPlanId) ?? plans.find((p) => p.isDefault);
   const service = services.find((s) => s.id === serviceId);
@@ -264,19 +265,31 @@ export function EngagementForm({ defaultPatient, professionals, services, plans,
         </div>
       </div>
 
-      {covered && fixedMonthly && (
+      {!own && fixedMonthly && (
         <div className="card p-5">
-          <h2 className="mb-2 text-sm">Valores e cobrança</h2>
-          <input type="hidden" name="unitPrice" value="0" />
           <p className="rounded-lg bg-accent-50 px-3 py-2 text-sm text-accent-700">
             Este paciente tem <strong>mensalidade fixa de todos os serviços</strong> (lançamento #{fixedMonthly.number},{" "}
-            {formatMoney(fixedMonthly.cents)} por mês): este lançamento já está incluído nela e <strong>não gera conta a receber</strong>.
+            {formatMoney(fixedMonthly.cents)} por mês).{" "}
+            {separate ? (
+              <>Este lançamento será <strong>cobrado à parte</strong> dela: informe o valor abaixo.</>
+            ) : (
+              <>Este lançamento está incluído nela e <strong>não gera conta a receber</strong>.</>
+            )}
           </p>
-          <div className="mt-4">
-            <FormGrid cols={2}>
-              <TextareaField name="notes" label="Observações" span={2} rows={2} />
-            </FormGrid>
+          <div className="mt-3" onChange={(e) => setSeparate((e.target as HTMLInputElement).checked)}>
+            <CheckboxField
+              name="separateFromMonthly" label="Cobrar este serviço à parte da mensalidade" defaultChecked={separate}
+              hint="Marque quando este serviço tiver um valor próprio, além da mensalidade"
+            />
           </div>
+          {covered && (
+            <div className="mt-4">
+              <input type="hidden" name="unitPrice" value="0" />
+              <FormGrid cols={2}>
+                <TextareaField name="notes" label="Observações" span={2} rows={2} />
+              </FormGrid>
+            </div>
+          )}
         </div>
       )}
 

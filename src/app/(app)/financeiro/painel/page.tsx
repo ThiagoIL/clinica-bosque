@@ -69,7 +69,8 @@ export default async function FinanceDashboardPage({
       : Promise.resolve([]),
     db.financialEntry.groupBy({
       by: ["kind"],
-      where: { status: "PENDING", ...byAccount },
+      // só o vencido e o mês atual: as cobranças dos meses seguintes inflariam o número
+      where: { status: "PENDING", dueDate: { lte: dateOnly(endOfMonth(today)) }, ...byAccount },
       _sum: { amountCents: true },
     }),
     db.financialEntry.findMany({
@@ -176,12 +177,12 @@ export default async function FinanceDashboardPage({
         <Stat label="Pago no período" value={formatMoney(totalOut)} />
         <Stat label="Resultado do período" value={formatMoney(totalIn - totalOut)} tone={totalIn - totalOut < 0 ? "bad" : "good"} />
         <Stat
-          label="A receber em aberto" value={formatMoney(sumOf(openSums, "INCOME"))} href="/financeiro/receber"
-          hint={sumOf(overdue, "INCOME") ? `${formatMoney(sumOf(overdue, "INCOME"))} vencido` : undefined}
+          label="A receber este mês" value={formatMoney(sumOf(openSums, "INCOME"))} href="/financeiro/receber"
+          hint={sumOf(overdue, "INCOME") ? `Inclui ${formatMoney(sumOf(overdue, "INCOME"))} vencido` : "Vencidas + mês atual"}
         />
         <Stat
-          label="A pagar em aberto" value={formatMoney(sumOf(openSums, "EXPENSE"))} tone="warn" href="/financeiro/pagar"
-          hint={sumOf(overdue, "EXPENSE") ? `${formatMoney(sumOf(overdue, "EXPENSE"))} vencido` : undefined}
+          label="A pagar este mês" value={formatMoney(sumOf(openSums, "EXPENSE"))} tone="warn" href="/financeiro/pagar"
+          hint={sumOf(overdue, "EXPENSE") ? `Inclui ${formatMoney(sumOf(overdue, "EXPENSE"))} vencido` : "Vencidas + mês atual"}
         />
       </div>
 

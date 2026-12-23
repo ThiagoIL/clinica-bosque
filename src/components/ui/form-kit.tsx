@@ -53,10 +53,16 @@ export function ActionForm({
   const [answered, setAnswered] = useState<FormState | null>(null);
   const confirm = state.confirm && answered !== state ? state.confirm : null;
 
+  // caixas marcadas na janela de confirmação (valem só para a resposta que as pediu)
+  const [picked, setPicked] = useState<{ state: FormState | null; values: string[] }>({ state: null, values: [] });
+  const checked = picked.state === state ? picked.values : [];
+
   function confirmAnyway() {
     const data = lastData.current;
-    if (!data) return;
-    data.set("confirmOverlap", "1");
+    if (!data || !confirm) return;
+    for (const [key, value] of Object.entries(confirm.set ?? { confirmOverlap: "1" })) data.set(key, value);
+    for (const name of new Set(confirm.choices?.map((c) => c.name))) data.delete(name);
+    for (const c of confirm.choices ?? []) if (checked.includes(c.value)) data.append(c.name, c.value);
     setAnswered(state);
     startTransition(() => formAction(data));
   }
@@ -108,9 +114,9 @@ export function ActionForm({
         {confirm && (
           <div className="fixed inset-0 z-[80] flex items-center justify-center p-4 text-left">
             <div className="absolute inset-0 bg-black/40" aria-hidden />
-            <div role="alertdialog" aria-modal="true" aria-label="Conflito de horário" className="relative w-full max-w-md rounded-xl border border-amber-300 bg-surface p-5 shadow-xl">
+            <div role="alertdialog" aria-modal="true" aria-label={confirm.title ?? "Conflito de horário"} className="relative w-full max-w-md rounded-xl border border-amber-300 bg-surface p-5 shadow-xl">
               <p className="flex items-center gap-2 text-sm font-semibold text-amber-800">
-                <TriangleAlert className="size-5 shrink-0" /> Conflito de horário
+                <TriangleAlert className="size-5 shrink-0" /> {confirm.title ?? "Conflito de horário"}
               </p>
               <p className="mt-2 text-sm text-ink">{confirm.message}</p>
               {confirm.details.length > 0 && (
@@ -118,10 +124,23 @@ export function ActionForm({
                   {confirm.details.map((line, i) => <li key={i}>{line}</li>)}
                 </ul>
               )}
-              <p className="mt-3 text-sm text-ink">Marcar mesmo assim?</p>
+              <p className="mt-3 text-sm text-ink">{confirm.question ?? "Marcar mesmo assim?"}</p>
+              {confirm.choices && (
+                <div className="mt-2 max-h-56 space-y-2 overflow-y-auto">
+                  {confirm.choices.map((c) => (
+                    <label key={c.value} className="flex items-start gap-2 rounded-lg border border-line px-3 py-2 text-sm">
+                      <input
+                        type="checkbox" className="mt-0.5" checked={checked.includes(c.value)}
+                        onChange={(e) => setPicked({ state, values: e.target.checked ? [...checked, c.value] : checked.filter((v) => v !== c.value) })}
+                      />
+                      <span>{c.label}</span>
+                    </label>
+                  ))}
+                </div>
+              )}
               <div className="mt-3 flex flex-wrap justify-end gap-2">
-                <button type="button" className="btn btn-outline" onClick={() => setAnswered(state)}>Não marcar</button>
-                <button type="button" className="btn btn-primary" onClick={confirmAnyway}>Marcar mesmo assim</button>
+                <button type="button" className="btn btn-outline" onClick={() => setAnswered(state)}>{confirm.no ?? "Não marcar"}</button>
+                <button type="button" className="btn btn-primary" onClick={confirmAnyway}>{confirm.yes ?? "Marcar mesmo assim"}</button>
               </div>
             </div>
           </div>

@@ -5,11 +5,11 @@ import { formatDate, formatDateTime } from "@/lib/dates";
 import { formatMoney } from "@/lib/money";
 import { WEEKDAY_OPTIONS, appointmentStatusLabel, attendanceKindLabels, billingModeLabels, engagementStatusLabels, ownershipLabels, recurrenceLabels } from "@/lib/labels";
 import { appointmentTone, engagementTone, entryDisplayStatus } from "@/lib/status";
-import { ActionForm, ConfirmSubmit } from "@/components/ui/form-kit";
+import { ActionForm, ConfirmSubmit, SubmitButton } from "@/components/ui/form-kit";
 import { Badge, Card, LinkButton, PageHeader } from "@/components/ui/primitives";
 import { AbaBadge } from "@/components/aba-badge";
 import { AppointmentActions } from "@/components/appointment-actions";
-import { cancelEngagement, deleteEngagement } from "../actions";
+import { cancelEngagement, deleteEngagement, setSeparateFromMonthly } from "../actions";
 import { getAccess } from "@/lib/auth";
 import { levelOf } from "@/lib/access";
 import { ownProfessionalId } from "@/lib/scope";
@@ -40,10 +40,13 @@ export default async function EngagementPage({ params }: { params: Promise<{ id:
   const canFinance = levelOf(access, "FINANCEIRO") !== "NONE";
   // paciente com mensalidade fixa de todos os serviços em OUTRO lançamento: este está incluído nela
   const isFixedMonthly = engagement.billingMode === "MONTHLY" && engagement.monthlyScope === "PATIENT";
-  const coveredBy =
+  const otherFixed =
     engagement.ownership === "CLINIC" && !isFixedMonthly && engagement.status !== "CANCELED"
       ? await patientFixedMonthly(db, engagement.patientId, engagement.id)
       : null;
+  const coveredBy = engagement.separateFromMonthly ? null : otherFixed;
+  const separateFrom = engagement.separateFromMonthly ? otherFixed : null;
+  const canEdit = levelOf(access, "LANCAMENTOS") === "EDIT";
   const paid = engagement.entries.filter((e) => e.status === "PAID").reduce((s, e) => s + (e.paidAmountCents ?? 0), 0);
   const open = engagement.entries.filter((e) => e.status === "PENDING").reduce((s, e) => s + e.amountCents, 0);
 
@@ -102,7 +105,9 @@ export default async function EngagementPage({ params }: { params: Promise<{ id:
                 ? "Paga direto ao profissional"
                 : coveredBy
                   ? `Incluída na mensalidade fixa do paciente (#${coveredBy.number})`
-                  : billingModeLabels[engagement.billingMode]}
+                  : separateFrom
+                    ? `${billingModeLabels[engagement.billingMode]}, à parte da mensalidade`
+                    : billingModeLabels[engagement.billingMode]}
             </Info>
           </dl>
           {engagement.notes && <p className="mt-4 whitespace-pre-wrap text-sm text-muted">{engagement.notes}</p>}
@@ -114,8 +119,36 @@ export default async function EngagementPage({ params }: { params: Promise<{ id:
             <p className="mb-3 rounded-lg bg-accent-50 px-3 py-2 text-xs text-accent-700">
               Este paciente tem <strong>mensalidade fixa de todos os serviços</strong>{" "}
               (<Link href={`/lancamentos/${coveredBy.id}`} className="font-semibold underline">lançamento #{coveredBy.number}</Link>,{" "}
-              {formatMoney(coveredBy.unitPriceCents)} por mês): este lançamento já está incluído nela e não gera conta a receber própria.
+              {formatMoney(coveredBy.unitPriceCents)} por mês): este lançamento está incluído nela e não gera conta a receber própria.
             </p>
+          )}
+          {coveredBy && canEdit && (
+            <ActionForm action={setSeparateFromMonthly} className="mb-3">
+              <input type="hidden" name="id" value={engagement.id} />
+              <input type="hidden" name="separate" value="1" />
+              <SubmitButton size="sm" variant="outline">Cobrar este serviço à parte</SubmitButton>
+              <p className="mt-1 text-xs text-muted">
+                As cobranças canceladas por causa da mensalidade voltam a ficar em aberto.
+                {engagement.unitPriceCents === 0 && " Depois, informe o valor por sessão em Editar."}
+              </p>
+            </ActionForm>
+          )}
+          {separateFrom && (
+            <div className="mb-3 rounded-lg bg-canvas px-3 py-2 text-xs text-muted">
+              <p>
+                Cobrado <strong>à parte</strong> da mensalidade fixa do paciente{" "}
+                (<Link href={`/lancamentos/${separateFrom.id}`} className="font-semibold text-brand-700 underline">lançamento #{separateFrom.number}</Link>).
+              </p>
+              {canEdit && (
+                <ActionForm action={setSeparateFromMonthly} className="mt-2">
+                  <input type="hidden" name="id" value={engagement.id} />
+                  <input type="hidden" name="separate" value="0" />
+                  <ConfirmSubmit variant="outline" message="Incluir na mensalidade fixa? As cobranças em aberto deste lançamento serão canceladas.">
+                    Incluir na mensalidade
+                  </ConfirmSubmit>
+                </ActionForm>
+              )}
+            </div>
           )}
           {engagement.aba && engagement.billingMode !== "MONTHLY" && engagement.status !== "CANCELED" && (
             <p className="mb-3 rounded-lg bg-accent-50 px-3 py-2 text-xs text-accent-700">
